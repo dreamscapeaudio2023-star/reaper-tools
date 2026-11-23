@@ -1,10 +1,10 @@
--- @description Dreamscape Randomize - random envelope generator
--- @version 1.4.0
+-- @description Dreamscape Randomize - random automation item generator
+-- @version 1.5.0
 -- @author Dreamscape
 -- @about Standalone Lua ReaScript. No SWS or ReaImGui required.
--- Track FX / pan / width / volume envelopes. See README_KO.md.
+-- Track FX / pan / width / volume envelopes. See README.md.
 
-local M = {VERSION = '1.4.0', MAX_POINTS = 150000, HISTORY_LIMIT = 10}
+local M = {VERSION = '1.5.0', MAX_POINTS = 150000, HISTORY_LIMIT = 10}
 local function finite(x) return type(x) == 'number' and x == x and math.abs(x) < math.huge end
 local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 local function copy(t) local o = {}; for k,v in pairs(t) do o[k]=v end; return o end
@@ -182,9 +182,10 @@ end
 local R=reaper
 if not R then return M end
 
-local required={'GetSelectedEnvelope','ValidatePtr2','Envelope_GetParentTrack','Envelope_GetParentTake',
-  'CountAutomationItems','DeleteEnvelopePointEx','InsertEnvelopePointEx','GetEnvelopePointEx',
-  'GetEnvelopePointByTimeEx','Envelope_SortPointsEx','TimeMap2_timeToQN','TimeMap2_QNToTime'}
+local required={'GetAppVersion','GetSelectedEnvelope','ValidatePtr2','Envelope_GetParentTrack','Envelope_GetParentTake',
+  'CountAutomationItems','InsertAutomationItem','GetSetAutomationItemInfo','GetSetAutomationItemInfo_String',
+  'CountEnvelopePointsEx','DeleteEnvelopePointEx','InsertEnvelopePointEx','Envelope_SortPointsEx',
+  'TimeMap2_timeToQN','TimeMap2_QNToTime'}
 if not _G.DREAMSCAPE_NO_UI then
   for _,name in ipairs(required) do
     if type(R[name])~='function' then
@@ -244,6 +245,20 @@ function M.envelope_value(ctx,v)
   return R.ScaleToEnvelopeMode(ctx.scaling,ctx.minimum+v*(ctx.maximum-ctx.minimum))
 end
 
+-- Adjacent items are allowed. Only a positive-duration intersection conflicts.
+function M.automation_conflict(env,a,b)
+  for i=0,R.CountAutomationItems(env)-1 do
+    local pos=R.GetSetAutomationItemInfo(env,i,'D_POSITION',0,false)
+    local len=R.GetSetAutomationItemInfo(env,i,'D_LENGTH',0,false)
+    if not finite(pos) or not finite(len) or len<0 or not finite(pos+len) then
+      return 'Could not read an existing automation item.'
+    end
+    if len>0 and pos<b and pos+len>a then
+      return 'An automation item overlaps this range. Undo the last creation, remove the item, or choose an empty range.'
+    end
+  end
+end
+
 function M.context(proj)
   local env=R.GetSelectedEnvelope(proj)
   if not env or not R.ValidatePtr2(proj,env,'TrackEnvelope*') then return nil,'Select an automation envelope lane in REAPER.' end
@@ -285,13 +300,9 @@ function M.context(proj)
   end
   if not finite(a) or not finite(b) then return nil,'The selected range is invalid.' end
   if b-a<0.00001 then return nil,'Select a range of at least 0.01 ms.' end
-  for i=0,R.CountAutomationItems(env)-1 do
-    local pos=R.GetSetAutomationItemInfo(env,i,'D_POSITION',0,false)
-    local len=R.GetSetAutomationItemInfo(env,i,'D_LENGTH',0,false)
-    if pos<=b and pos+len>=a then return nil,'An automation item overlaps or touches this range. Choose an empty range or use Glue automation items to underlying envelope first.' end
-  end
   return {proj=proj,env=env,track=track,name=name,trackname=trackname,a=a,b=b,source=source,
-    minimum=minimum,maximum=maximum,label=label,volume=volume,scaling=R.GetEnvelopeScalingMode(env)}
+    minimum=minimum,maximum=maximum,label=label,volume=volume,scaling=R.GetEnvelopeScalingMode(env),
+    blocker=M.automation_conflict(env,a,b)}
 end
 function M.map(proj)
   return {to_qn=function(t) return R.TimeMap2_timeToQN(proj,t) end,
@@ -314,27 +325,26 @@ function M.apply(ctx,points)
     previous_t=p.t
   end
   if points[1].t~=a or math.abs(points[#points].t-b)>1e-9 then return nil,'The preview no longer matches the selected range.' end
-  for i=0,R.CountAutomationItems(env)-1 do
-    local pos=R.GetSetAutomationItemInfo(env,i,'D_POSITION',0,false)
-    local len=R.GetSetAutomationItemInfo(env,i,'D_LENGTH',0,false)
-    if pos<=b and pos+len>=a then return nil,'An automation item overlaps or touches this range.' end
-  end
+  local major,minor=R.GetAppVersion():match('^(%d+)%.(%d+)')
+  if not major then return nil,'Could not read the REAPER version.' end
+  major,minor=tonumber(major),tonumber(minor)
+  -- DeleteEnvelopePointEx interpreted its full-source flag backwards before
+  -- REAPER 7.46. CountEnvelopePointsEx does not share that compatibility bug.
+  local legacy_delete=major<7 or (major==7 and minor<46)
+  local conflict=M.automation_conflict(env,a,b)
+  if conflict then return nil,conflict end
   local ok,snapshot=R.GetEnvelopeStateChunk(env,'',false)
   if not ok or type(snapshot)~='string' or snapshot=='' then return nil,'Could not create an undo snapshot.' end
-  -- Guards are INSIDE the selected range. No outside point is deleted or moved.
-  -- A pre-existing curve that crosses a boundary can change its interpolation.
-  local _,left=R.Envelope_Evaluate(env,a,48000,1)
-  local _,right=R.Envelope_Evaluate(env,b,48000,1)
-  if not finite(left) or not finite(right) then return nil,'Could not read boundary values.' end
-  local epsilon=math.min(1e-7,(b-a)/1000)
-  if not (a+epsilon>a and b-epsilon<b and a+epsilon<b-epsilon) then return nil,'Timeline position is too large for safe boundary points.' end
-  local writes={{t=a,v=left,shape=1,selected=false}}
+  if snapshot:match('[\r\n]ACT%s+0[%s\r\n]') then return nil,'This envelope is bypassed. Enable it before generating.' end
+  -- The item contains only the random pattern, including its real endpoints.
+  -- Do not put the old envelope boundary values into the loop: they would move
+  -- with Start offset and introduce unrelated spikes into the random pattern.
+  local writes={}
   local function write_point(t,v,shape)
-    t=clamp(t,a+epsilon,b-epsilon)
-    if #writes==1 or t>writes[#writes].t then
+    if #writes==0 or t>writes[#writes].t then
       local value=M.envelope_value(ctx,v)
       assert(finite(value),'Invalid scaled envelope value.')
-      writes[#writes+1]={t=t,v=value,shape=shape,selected=true}
+      writes[#writes+1]={t=t,v=value,shape=shape}
     end
   end
   local built,build_error=pcall(function()
@@ -347,34 +357,56 @@ function M.apply(ctx,points)
       local fraction=(0.5-previous.v)/(p.v-previous.v)
       write_point(previous.t+(p.t-previous.t)*fraction,0.5,0)
     end
-    local t=clamp(p.t,a+epsilon,b-epsilon)
-    write_point(t,p.v,p.shape)
+    write_point(p.t,p.v,p.shape)
   end
   end)
   if not built then return nil,'Could not prepare points: '..tostring(build_error) end
-  if #writes>M.MAX_POINTS+1 then return nil,'Too many envelope points after scaling. Shorten the range or increase the interval.' end
-  writes[#writes].shape=1
-  writes[#writes+1]={t=b,v=right,shape=0,selected=false}
-  -- Preserve the outgoing shape of the segment at the right boundary.
-  local ix=R.GetEnvelopePointByTimeEx(env,-1,b)
-  if ix>=0 then local got,_,_,shape,tension=R.GetEnvelopePointEx(env,-1,ix)
-    if got then writes[#writes].shape=shape; writes[#writes].tension=tension end end
+  if #writes>M.MAX_POINTS then return nil,'Too many envelope points after scaling. Shorten the range or increase the interval.' end
+  local old_count=R.CountAutomationItems(env)
+  local item
   local undo_open,refresh_locked,modified=false,false,false
   local success,err=xpcall(function()
     R.Undo_BeginBlock2(proj);undo_open=true
     R.PreventUIRefresh(1);refresh_locked=true
-    -- Skip unrelated points after the selected range.
-    for i=ix,0,-1 do
-      local got,t=R.GetEnvelopePointEx(env,-1,i)
-      assert(got,'Could not read an existing point.')
-      if t<a then break end
-      if t<=b then modified=true;assert(R.DeleteEnvelopePointEx(env,-1,i),'Could not remove a point.') end
+    modified=true
+    -- A negative pool ID asks REAPER to allocate a fresh, independent source
+    -- and collect the underlying points in the range. Replace those collected
+    -- points, never an existing pooled item or any other item's source.
+    item=R.InsertAutomationItem(env,-1,a,b-a)
+    assert(finite(item) and item>=0 and item%1==0 and item<R.CountAutomationItems(env)
+      and R.CountAutomationItems(env)==old_count+1,'Could not create an automation item.')
+    local function set_item(key,value)
+      R.GetSetAutomationItemInfo(env,item,key,value,true)
+      local actual=R.GetSetAutomationItemInfo(env,item,key,0,false)
+      assert(finite(actual) and math.abs(actual-value)<1e-9,'Could not set automation item '..key..'.')
     end
+    -- Neutral transforms: REAPER displays baseline 0 and amplitude 100%.
+    -- Disable looping while editing so point indices refer to one source.
+    set_item('D_LOOPSRC',0)
+    set_item('D_PLAYRATE',1)
+    set_item('D_STARTOFFS',0)
+    set_item('D_BASELINE',0.5)
+    set_item('D_AMPLITUDE',1)
+    local source_item=item|0x10000000
+    local delete_item=legacy_delete and item or source_item
+    local count=R.CountEnvelopePointsEx(env,source_item)
+    assert(finite(count) and count>=0 and count%1==0,'Could not read automation item points.')
+    for i=count-1,0,-1 do
+      assert(R.DeleteEnvelopePointEx(env,delete_item,i),'Could not clear the new automation item.')
+    end
+    assert(R.CountEnvelopePointsEx(env,source_item)==0,'The new automation item still contains old points.')
     for _,p in ipairs(writes) do
-      modified=true
-      assert(R.InsertEnvelopePointEx(env,-1,p.t,p.v,p.shape,p.tension or 0,p.selected,true),'Could not insert a point.')
+      assert(R.InsertEnvelopePointEx(env,item,p.t,p.v,p.shape,0,false,true),'Could not insert an automation item point.')
     end
-    assert(R.Envelope_SortPointsEx(env,-1),'Could not sort the envelope.')
+    assert(R.Envelope_SortPointsEx(env,item),'Could not sort automation item points.')
+    -- Keep REAPER's source duration from InsertAutomationItem. Looping allows
+    -- Start offset to phase-shift the pattern without shortening the item.
+    set_item('D_LOOPSRC',1)
+    assert(R.GetSetAutomationItemInfo_String(env,item,'P_POOL_NAME','Randomize',true),'Could not name the automation item.')
+    for i=0,R.CountAutomationItems(env)-1 do
+      if i~=item then R.GetSetAutomationItemInfo(env,i,'D_UISEL',0,true) end
+    end
+    set_item('D_UISEL',1)
   end,debug.traceback)
   local rollback=true
   if not success and modified then
@@ -384,10 +416,10 @@ function M.apply(ctx,points)
   -- Release both guards even when restoration itself raises an exception.
   local cleanup={}
   if refresh_locked then local good,e=pcall(R.PreventUIRefresh,-1);if not good then cleanup[#cleanup+1]=tostring(e) end end
-  if undo_open then local good,e=pcall(R.Undo_EndBlock2,proj,success and 'Randomize: Generate automation' or 'Randomize: Generation failed',-1);if not good then cleanup[#cleanup+1]=tostring(e) end end
+  if undo_open then local good,e=pcall(R.Undo_EndBlock2,proj,success and 'Randomize: Create automation item' or 'Randomize: Generation failed',-1);if not good then cleanup[#cleanup+1]=tostring(e) end end
   local arranged,e=pcall(R.UpdateArrange);if not arranged then cleanup[#cleanup+1]=tostring(e) end
   if not success then return nil,(rollback and 'Generation failed; original envelope restored.\n' or 'Generation failed. Use REAPER Undo to restore.\n')..tostring(err) end
-  return #writes,#cleanup>0 and ('Generated; REAPER reported a cleanup error: '..table.concat(cleanup,'; ')) or nil
+  return #writes,#cleanup>0 and ('Created automation item; REAPER reported a cleanup error: '..table.concat(cleanup,'; ')) or nil,item
 end
 
 if _G.DREAMSCAPE_NO_UI then return M end
@@ -617,7 +649,7 @@ local function generate()
   if name=='' then name='Unnamed track' end
   M.history_push(history,cfg,history_serial,os.time(),name)
   save_history();newseed();changed();refresh()
-  status=err or 'Generated. Next pattern ready. Choose a track name to recall a previous pattern.'
+  status=err or 'Created automation item. Edit Amplitude / Start offset in its properties. Undo to regenerate here.'
 end
 local function history_panel()
   box(540,20,1,553,'edge')
@@ -674,7 +706,8 @@ local function frame()
   plot()
   if button(20,251,246,34,'New pattern',false,'Prepare a different preview without writing automation.') then newseed();changed() end
   local playing=ctx and R.GetPlayStateEx(ctx.proj)~=0
-  if button(278,251,246,34,'Generate automation',true,playing and 'Stop playback/recording before generating.' or 'Apply the preview, save its history, then prepare a new pattern.',not points or playing) then generate() end
+  local blocked=ctx and ctx.blocker
+  if button(278,251,246,34,'Generate automation item',true,playing and 'Stop playback/recording before generating.' or blocked or 'Create one independent automation item from the preview.',not points or playing or blocked) then generate() end
   for i,s in ipairs({'Step + hold','Linear + hold','Smooth + hold'}) do
     if button(20+(i-1)*172,295,160,32,s,cfg.shape==i,'Choose how each random destination is reached.') then cfg.shape=i;changed() end
   end
@@ -705,7 +738,7 @@ local function frame()
   text(174,550,'Max','text',13);text(282,550,'%','muted',13)
   text(370,550,'Seed','muted',13)
   for _,field in ipairs(fields_for()) do number_field(field) end
-  wrapped(20,588,input_error or problem or status or 'Generate replaces points inside the selected range.',504,(input_error or problem) and 'warn' or 'muted',11)
+  wrapped(20,588,input_error or problem or status or blocked or 'Generate creates one looped automation item in the selected range.',504,(input_error or problem or (blocked and not status)) and 'warn' or 'muted',11)
   history_panel()
   text(20,619,fit(tip,700,10),'muted',10)
   G.a=1;G.mode=0;G.blit(1,1,0,0,0,128,128,346*scale,635*scale,48*scale,48*scale)

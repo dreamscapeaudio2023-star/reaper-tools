@@ -17,7 +17,7 @@ catch { console.error('Run npm install --no-save wasmoon in the tests folder.');
     draws.push({type,x,y,w,h,s,color});
   });
   await lua.doString(fs.readFileSync(path.join(__dirname,'gui_test.lua'),'utf8'));
-  fs.writeFileSync(path.join(__dirname,'test_result.json'), JSON.stringify({passed:count,gui:'Compact layout, embedded logo, inline input/commit/cancel/tab/validation, track-name history, replay, persistence, auto-next and button states passed (mock host)',runtime:'Lua 5.4 / Wasmoon',date:new Date().toISOString()},null,2));
+  fs.writeFileSync(path.join(__dirname,'test_result.json'), JSON.stringify({version:await lua.doString('return M.VERSION'),passed:count,gui:'Compact layout, embedded logo, inline input/commit/cancel/tab/validation, track-name history, replay, persistence, auto-next and button states passed (mock host)',runtime:'Lua 5.4 / Wasmoon',date:new Date().toISOString()},null,2));
   fs.writeFileSync(path.join(__dirname,'gui_draws.json'),JSON.stringify(draws));
   lua.global.close();
 })().catch(e => { console.error(e); process.exitCode=1; });

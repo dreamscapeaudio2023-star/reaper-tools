@@ -7,7 +7,7 @@ reaper.GetExtState=function(_,k)return saved[k] or ''end
 reaper.SetExtState=function(_,k,v)saved[k]=v end
 reaper.time_precise=function()return 12346 end
 reaper.EnumProjects=function()return 0 end
-reaper.GetProjectStateChangeCount=function()return 1 end
+reaper.GetProjectStateChangeCount=function()return MOCK_PROJECT_REVISION end
 reaper.GetTrackName=function()return true,track_name end
 reaper.atexit=function()end
 reaper.defer=function(fn)NEXT_FRAME=fn end
@@ -49,7 +49,7 @@ DREAMSCAPE_NO_UI=nil
 assert(load(SOURCE))()
 assert(type(NEXT_FRAME)=='function' and logo_pixels==16384 and logo_blits>0)
 assert(not labels.DREAMSCAPE and labels['RECENT PATTERNS'].x==556)
-assert(labels['New pattern'].y==labels['Generate automation'].y)
+assert(labels['New pattern'].y==labels['Generate automation item'].y)
 assert(labels['New pattern'].y<labels['Step + hold'].y)
 assert(labels.Min.x<labels['10'].x and labels.Max.x<labels['90'].x)
 local function click(x,y)
@@ -79,7 +79,7 @@ local writes,generated_points=0,{}
 local insert=reaper.InsertEnvelopePointEx
 reaper.InsertEnvelopePointEx=function(env,ai,t,v,shape,tension,selected,nosort)
   writes=writes+1
-  if selected then generated_points[#generated_points+1]={t=t,v=v,shape=shape} end
+  if ai>=0 then generated_points[#generated_points+1]={t=t,v=v,shape=shape} end
   return insert(env,ai,t,v,shape,tension,selected,nosort)
 end
 input(40,419,'0')
@@ -110,6 +110,8 @@ local original_points=generated_points;generated_points={}
 local before=writes
 click(570,97);assert(writes==before,'Recall must only load a preview')
 for key,value in pairs(first.cfg)do assert(tonumber(saved[key])==value)end
+click(300,265);assert(writes==before,'Existing item overlap must disable Generate')
+RANDOMIZE_MOCK_UNDO();NEXT_FRAME()
 click(300,265)
 assert(#original_points==#generated_points)
 for i,p in ipairs(original_points)do local q=generated_points[i];assert(p.t==q.t and p.v==q.v and p.shape==q.shape)end
@@ -125,7 +127,7 @@ gfx.mouse_x=300;gfx.mouse_y=265;gfx.mouse_cap=1;NEXT_FRAME()
 gfx.mouse_x=700;gfx.mouse_y=690;gfx.mouse_cap=0;NEXT_FRAME()
 assert(writes==before)
 
-for i=1,12 do track_name='Object '..i;click(300,265)end
+for i=1,12 do RANDOMIZE_MOCK_UNDO();NEXT_FRAME();track_name='Object '..i;click(300,265)end
 assert(M.history_decode(saved.history_10) and not saved.history_11)
 assert(M.history_decode(saved.history_1).trackname=='Object 12')
 local seeds={}

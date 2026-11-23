@@ -1,0 +1,7 @@
+{
+  "passed": 43,
+  "gui": "Compact layout, embedded logo, inline input/commit/cancel/tab/validation, track-name history, replay, persistence, auto-next and button states passed (mock host)",
+  "runtime": "Lua 5.4 / Wasmoon",
+  "date": "2026-11-22T09:20:18.788Z",
+  "version": "1.4.0"
+}

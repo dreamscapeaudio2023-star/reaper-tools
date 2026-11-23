@@ -144,33 +144,69 @@ test('Mixed settings always produce ordered finite bounded points',function()
 end)
 
 local function deepcopy(t) local n={}; for k,v in pairs(t) do n[k]=type(v)=='table' and deepcopy(v) or v end; return n end
-local pts,snapshot,refresh,undos,fail_insert,recording,ai,selection,tag
+local pts,snapshot,refresh,undos,fail_insert,recording,items,selection,tag,undo_snapshot,mock_version
+MOCK_PROJECT_REVISION=0
+local function existing_item(pos,len)
+  return {D_POSITION=pos,D_LENGTH=len,D_STARTOFFS=0,D_PLAYRATE=1,D_BASELINE=0.5,
+    D_AMPLITUDE=1,D_LOOPSRC=1,D_UISEL=0,D_POOL_ID=100,points={{t=pos,v=0.2,shape=0}}}
+end
 local function reset()
   pts={{t=-1,v=0.1,shape=0},{t=0,v=0.3,shape=0},{t=1,v=0.7,shape=0},{t=2,v=0.2,shape=2},{t=3,v=0.5,shape=0}}
-  refresh=0; undos=0; fail_insert=false; recording=0; ai=false; selection={0,2}; tag='PANENV2'
+  refresh=0; undos=0; fail_insert=false; recording=0; items={}; selection={0,2}; tag='PANENV2'
+  mock_version='7.86/x64'
 end
+local function item_points(index)
+  assert(index>=0,'Randomize must never write directly to the underlying envelope')
+  return assert(items[(index&0x0fffffff)+1]).points
+end
+local function mock_undo()
+  assert(undo_snapshot)
+  pts=deepcopy(undo_snapshot.pts);items=deepcopy(undo_snapshot.items)
+  MOCK_PROJECT_REVISION=MOCK_PROJECT_REVISION+1
+end
+RANDOMIZE_MOCK_UNDO=mock_undo
 reaper={
+  GetAppVersion=function()return mock_version end,
   ValidatePtr2=function()return true end,GetPlayStateEx=function()return recording end,
-  GetEnvelopeStateChunk=function()snapshot=deepcopy(pts);return true,'<'..tag..'\n>'end,
-  SetEnvelopeStateChunk=function()pts=deepcopy(snapshot);return true end,
-  Envelope_Evaluate=function(_,t)return 1,t==0 and 0.3 or 0.2 end,
+  GetEnvelopeStateChunk=function()snapshot={pts=deepcopy(pts),items=deepcopy(items)};return true,'<'..tag..'\n>'end,
+  SetEnvelopeStateChunk=function()pts=deepcopy(snapshot.pts);items=deepcopy(snapshot.items);return true end,
   -- Deliberately nonlinear: a linear mock would hide amplitude/display bugs.
   ScaleToEnvelopeMode=function(mode,v)return mode==1 and math.sqrt(v)*100 or v end,
   get_config_var_string=function()return true,'0'end,
-  CountEnvelopePointsEx=function()return #pts end,
-  GetEnvelopePointEx=function(_,_,i)local p=pts[i+1];return p~=nil,p and p.t,p and p.v,p and p.shape,0,false end,
-  GetEnvelopePointByTimeEx=function(_,_,t)local ix=-1;for i,p in ipairs(pts)do if p.t<=t then ix=i-1 end end;return ix end,
-  DeleteEnvelopePointEx=function(_,_,i)table.remove(pts,i+1);return true end,
-  InsertEnvelopePointEx=function(_,_,t,v,shape,tension,selected)if fail_insert then return false end;pts[#pts+1]={t=t,v=v,shape=shape,tension=tension,selected=selected};return true end,
-  Envelope_SortPointsEx=function()table.sort(pts,function(a,b)return a.t<b.t end);return true end,
-  Undo_BeginBlock2=function()undos=undos+1 end,Undo_EndBlock2=function()undos=undos+1 end,
+  CountEnvelopePointsEx=function(_,index)return #item_points(index)end,
+  DeleteEnvelopePointEx=function(_,index,i)
+    local modern=mock_version=='7.46/x64' or mock_version=='7.86/x64'
+    assert(((index&0x10000000)~=0)==modern,'Incorrect full-source deletion mode for REAPER version')
+    table.remove(item_points(index),i+1);return true
+  end,
+  InsertEnvelopePointEx=function(_,index,t,v,shape,tension,selected)
+    if fail_insert then return false end
+    local p=item_points(index);p[#p+1]={t=t,v=v,shape=shape,tension=tension,selected=selected};return true
+  end,
+  Envelope_SortPointsEx=function(_,index)table.sort(item_points(index),function(a,b)return a.t<b.t end);return true end,
+  InsertAutomationItem=function(_,pool,pos,len)
+    assert(pool==-1,'Each generation must allocate a new independent source')
+    local item=existing_item(pos,len);item.points={};item.D_POOL_ID=101+#items
+    for i=#pts,1,-1 do if pts[i].t>=pos and pts[i].t<=pos+len then
+      table.insert(item.points,1,table.remove(pts,i))
+    end end
+    items[#items+1]=item;table.sort(items,function(a,b)return a.D_POSITION<b.D_POSITION end)
+    for i,v in ipairs(items)do if v==item then return i-1 end end
+  end,
+  Undo_BeginBlock2=function()undos=undos+1;undo_snapshot={pts=deepcopy(pts),items=deepcopy(items)}end,
+  Undo_EndBlock2=function()undos=undos+1;MOCK_PROJECT_REVISION=MOCK_PROJECT_REVISION+1 end,
   PreventUIRefresh=function(n)refresh=refresh+n end,UpdateArrange=function()end,
   GetSelectedEnvelope=function()return 'env'end,Envelope_GetParentTake=function()return nil end,
   Envelope_GetParentTrack=function()return 'track',-1,-1 end,
   GetEnvelopeName=function()return true,'Pan'end,GetTrackName=function()return true,'Test'end,
   GetSet_LoopTimeRange2=function()return selection[1],selection[2]end,
-  CountAutomationItems=function()return ai and 1 or 0 end,
-  GetSetAutomationItemInfo=function(_,_,key)return key=='D_POSITION' and 0.5 or 1 end,
+  CountAutomationItems=function()return #items end,
+  GetSetAutomationItemInfo=function(_,index,key,value,set)
+    local item=assert(items[index+1]);if set then item[key]=value end;return item[key]
+  end,
+  GetSetAutomationItemInfo_String=function(_,index,key,value,set)
+    assert(key=='P_POOL_NAME');if set then items[index+1].name=value end;return true,items[index+1].name
+  end,
   GetEnvelopeScalingMode=function()return 0 end,
   CountMediaItems=function()return 1 end,GetMediaItem=function()return 'item'end,
   GetMediaItemInfo_Value=function(_,key)return key=='D_POSITION' and 4 or 6 end,
@@ -180,15 +216,36 @@ reaper={
 DREAMSCAPE_NO_UI=true
 M=assert(load(SOURCE))()
 local function context()return {env='env',proj=0,a=0,b=2,minimum=-1,maximum=1,scaling=0}end
-test('Apply preserves outside points, right shape and creates one undo',function()
-  reset();local p=gen(config{timing=3,ms=500},0,2); local n,e=M.apply(context(),p);assert(n,e)
-  assert(refresh==0 and undos==2);near(pts[1].t,-1);near(pts[1].v,0.1);near(pts[#pts].t,3);near(pts[#pts].v,0.5)
-  near(pts[2].v,0.3);near(pts[#pts-1].v,0.2);assert(pts[#pts-1].shape==2)
-  for i=2,#pts do assert(pts[i].t>pts[i-1].t) end
+test('Apply creates one independent looped item with neutral transforms and one Undo',function()
+  reset();local p=gen(config{timing=3,ms=500},0,2);local n,e,index=M.apply(context(),p);assert(n,e)
+  assert(n==#p and index==0 and #items==1 and refresh==0 and undos==2)
+  local item=items[1];near(item.D_POSITION,0);near(item.D_LENGTH,2)
+  assert(item.D_LOOPSRC==1 and item.D_STARTOFFS==0 and item.D_PLAYRATE==1)
+  near(item.D_BASELINE,0.5);near(item.D_AMPLITUDE,1);assert(item.D_UISEL==1 and item.name=='Randomize')
+  assert(#pts==2);near(pts[1].t,-1);near(pts[1].v,0.1);near(pts[2].t,3);near(pts[2].v,0.5)
+  assert(#item.points==#p)
+  for i,v in ipairs(p)do near(item.points[i].t,v.t);near(item.points[i].v,v.v*2-1);assert(item.points[i].shape==v.shape)end
+  mock_undo();assert(#items==0 and #pts==5)
 end)
+
+test('Source clearing supports the pre-7.46 reversed deletion flag',function()
+  for _,version in ipairs({'6.83/x64','7.45/x64','7.46/x64','7.86/x64'})do
+    reset();mock_version=version
+    local p=gen(config{timing=3,ms=500},0,2);local n,e=M.apply(context(),p);assert(n,e)
+    assert(#items[1].points==#p)
+  end
+end)
+
+test('Nonzero timeline uses project seconds and exact item endpoints',function()
+  reset();local c=context();c.a=12.5;c.b=15.5
+  local p=gen(config{shape=2,timing=3,ms=500},c.a,c.b)
+  assert(M.apply(c,p));near(items[1].D_POSITION,12.5);near(items[1].D_LENGTH,3)
+  near(items[1].points[1].t,12.5);near(items[1].points[#items[1].points].t,15.5);assert(#pts==5)
+end)
+
 test('Failed insertion rolls back and balances undo/UI refresh',function()
   reset();fail_insert=true;local before=deepcopy(pts);local ok,e=M.apply(context(),gen(config{},0,2));assert(not ok and e:match('restored'))
-  assert(#pts==#before and refresh==0 and undos==2);for i,p in ipairs(pts)do near(p.v,before[i].v);near(p.t,before[i].t)end
+  assert(#items==0 and #pts==#before and refresh==0 and undos==2);for i,p in ipairs(pts)do near(p.v,before[i].v);near(p.t,before[i].t)end
 end)
 test('Recording/playback is rejected without changing points',function()
   reset();recording=5;assert(not M.apply(context(),gen(config{},0,2)));assert(undos==0 and #pts==5)
@@ -198,12 +255,13 @@ test('Context resolves selected time and automatic media extent',function()
   selection={0,0};c,e=M.context(0);assert(c,e);assert(c.a==0 and c.b==10)
 end)
 test('Overlapping automation items and unsupported envelopes are rejected',function()
-  reset();ai=true;local c,e=M.context(0);assert(not c and e:match('overlaps'))
+  reset();items={existing_item(0.5,1)};local c,e=M.context(0);assert(c and c.blocker:match('overlaps'))
+  assert(not M.apply(c,gen(config{},0,2)));assert(undos==0 and #items==1)
   reset();tag='TEMPOENVEX';c,e=M.context(0);assert(not c and e:match('not supported'))
 end)
 test('Fader volume percentages interpolate in display space',function()
   reset();local c=context();c.minimum=0;c.maximum=4;c.scaling=1;c.volume=true
-  local n,e=M.apply(c,gen(config{low=50,high=50},0,2));assert(n,e);near(pts[3].v,100)
+  local n,e=M.apply(c,gen(config{low=50,high=50},0,2));assert(n,e);near(items[1].points[1].v,100)
   near(M.envelope_value(c,0),0);near(M.envelope_value(c,1),200)
   near(M.envelope_value(c,0.25),50);near(M.envelope_value(c,0.75),150)
 end)
@@ -252,7 +310,7 @@ test('Amplitude ramps crossing unity preserve the preview slope',function()
   reset();local c=context();c.volume=true;c.minimum=0;c.maximum=4
   assert(M.apply(c,{{t=0,v=0.25,shape=0},{t=2,v=0.75,shape=0}}))
   local found=false
-  for _,p in ipairs(pts)do if p.selected and p.t==1 then near(p.v,1);found=true end end
+  for _,p in ipairs(items[1].points)do if p.t==1 then near(p.v,1);found=true end end
   assert(found)
 end)
 
@@ -294,15 +352,19 @@ test('Thrown deletion and sort errors restore the original envelope',function()
     reset();local old=reaper[api];local before=deepcopy(pts)
     reaper[api]=function()error('Injected '..api..' failure')end
     local ok,e=M.apply(context(),gen(config{},0,2));reaper[api]=old
-    assert(not ok and e:match('restored') and refresh==0 and undos==2 and #pts==#before)
+    assert(not ok and e:match('restored') and refresh==0 and undos==2 and #pts==#before and #items==0)
     for i,p in ipairs(pts)do near(p.t,before[i].t);near(p.v,before[i].v)end
   end
 end)
-test('Invalid evaluated boundary prevents all writes',function()
-  reset();local old=reaper.Envelope_Evaluate;reaper.Envelope_Evaluate=function()return 0,0/0 end
-  assert(not M.apply(context(),gen(config{},0,2)));reaper.Envelope_Evaluate=old
-  assert(undos==0 and refresh==0 and #pts==5)
+test('Failed item allocation and transform initialization restore the original state',function()
+  for _,api in ipairs({'InsertAutomationItem','GetSetAutomationItemInfo'})do
+    reset();local old=reaper[api]
+    reaper[api]=function()return -1 end
+    local ok,e=M.apply(context(),gen(config{},0,2));reaper[api]=old
+    assert(not ok and e:match('restored') and #items==0 and #pts==5 and refresh==0 and undos==2)
+  end
 end)
+
 test('Invalid scaled values prevent all writes',function()
   reset();local old=reaper.ScaleToEnvelopeMode;reaper.ScaleToEnvelopeMode=function()return 0/0 end
   assert(not M.apply(context(),gen(config{},0,2)));reaper.ScaleToEnvelopeMode=old
@@ -313,21 +375,33 @@ test('Stale targets and mismatched ranges are rejected before Undo',function()
   assert(not M.apply(context(),gen(config{},0,2)));reaper.ValidatePtr2=old
   assert(not M.apply(context(),gen(config{},0.1,2)));assert(undos==0)
 end)
-test('Adjacent automation item boundaries are protected',function()
-  reset();ai=true;local old=reaper.GetSetAutomationItemInfo
-  reaper.GetSetAutomationItemInfo=function(_,_,key)return key=='D_POSITION' and 2 or 1 end
-  assert(not M.context(0));assert(not M.apply(context(),gen(config{},0,2)));assert(undos==0)
-  reaper.GetSetAutomationItemInfo=old
+test('Adjacent items keep their source and transforms when creating a new item',function()
+  reset();items={existing_item(-2,2),existing_item(2,1)}
+  items[1].D_AMPLITUDE=0.3;items[2].D_STARTOFFS=0.4
+  local left,right=deepcopy(items[1]),deepcopy(items[2])
+  local c,e=M.context(0);assert(c and not c.blocker,e)
+  local n,err,index=M.apply(c,gen(config{},0,2));assert(n,err);assert(index==1 and #items==3)
+  near(items[1].D_AMPLITUDE,left.D_AMPLITUDE);near(items[3].D_STARTOFFS,right.D_STARTOFFS)
+  near(items[1].points[1].v,left.points[1].v);near(items[3].points[1].v,right.points[1].v)
+  assert(items[2].D_POOL_ID~=items[1].D_POOL_ID and items[2].D_POOL_ID~=items[3].D_POOL_ID)
 end)
+
+test('New overlap after preview is rejected at apply time',function()
+  reset();local c=M.context(0);items={existing_item(1,2)}
+  local n,e=M.apply(c,gen(config{},0,2));assert(not n and e:match('overlaps') and undos==0)
+end)
+
 test('Bypassed envelope is blocked with an operational explanation',function()
   reset();local old=reaper.GetEnvelopeStateChunk
   reaper.GetEnvelopeStateChunk=function()return true,'<PANENV2\nACT 0 -1\n>'end
   local c,e=M.context(0);assert(not c and e:match('bypassed'));reaper.GetEnvelopeStateChunk=old
 end)
-test('Extreme timeline precision cannot collapse boundary guards',function()
-  reset();local c=context();c.a=1e12;c.b=1e12+2
-  assert(not M.apply(c,gen(config{timing=3},c.a,c.b)));assert(undos==0)
+test('Preview remains available on an occupied range without changing the existing item',function()
+  reset();assert(M.apply(context(),gen(config{},0,2)))
+  local c,e=M.context(0);assert(c and c.blocker and not e)
+  assert(M.generate(config{},c.a,c.b,map));assert(#items==1)
 end)
+
 reset()
 print('ALL '..count..' TESTS PASSED')
 return count
