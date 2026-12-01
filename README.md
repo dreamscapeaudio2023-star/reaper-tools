@@ -2,6 +2,8 @@
 
 Dreamscape의 REAPER 작업 도구 모음입니다. 도구마다 폴더가 따로 있고, 설치 스크립트 하나로 다른 컴퓨터에 한 번에 설치할 수 있습니다.
 
+**사용법 매뉴얼:** [MANUAL.html](MANUAL.html)을 브라우저로 열면 됩니다.
+
 | 도구 | 버전 | 용도 | 안내 |
 |---|---|---|---|
 | **Randomize** | 1.5.0 | 선택한 트랙 엔벌로프에 랜덤 Automation Item 생성 | [randomize/README.md](randomize/README.md) |
@@ -47,6 +49,7 @@ sudo chown -R $(whoami) "/Applications/ReaVolution"
 
 ```
 Dreamscape_Toolbox_Install.lua   설치 스크립트
+MANUAL.html                      사용법 매뉴얼
 randomize/                       Randomize (소스, 문서, 테스트)
 spat/                            SPAT Revolution 도구
 ```

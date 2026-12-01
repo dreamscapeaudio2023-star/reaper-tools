@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dreamscape REAPER Toolbox 사용법</title>
+<style>
+  :root {
+    --bg: #23211A;
+    --panel: #2C2A22;
+    --panel2: #34312A;
+    --line: #47433A;
+    --text: #ECE8DE;
+    --muted: #A9A394;
+    --accent: #1FA3D6;
+    --accent2: #E6A65A;
+    --ok: #5DBB7E;
+    --warn: #E57A64;
+    --mono: "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
+  }
+  .wrap { display: grid; grid-template-columns: 250px 1fr; min-height: 100vh; }
+  nav {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    background: #1C1A14; border-right: 1px solid var(--line); padding: 28px 18px;
+  }
+  nav .brand { font-weight: 700; letter-spacing: .02em; margin-bottom: 4px; }
+  nav .ver { color: var(--muted); font-size: 12px; margin-bottom: 22px; }
+  nav a {
+    display: block; color: var(--muted); text-decoration: none; padding: 5px 10px;
+    border-radius: 6px; font-size: 14px;
+  }
+  nav a:hover { color: var(--text); background: var(--panel2); }
+  nav .grp { margin: 16px 0 6px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #7d7768; }
+  main { padding: 48px 56px 80px; max-width: 980px; }
+  h1 { font-size: 30px; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  h2 {
+    font-size: 21px; margin: 56px 0 14px; padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  h3 { font-size: 16px; margin: 26px 0 8px; color: var(--accent2); }
+  p { margin: 8px 0; }
+  code, kbd {
+    font-family: var(--mono); font-size: 13px; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px;
+  }
+  kbd { border-bottom-width: 2px; }
+  pre {
+    font-family: var(--mono); font-size: 13px; background: #18160F; border: 1px solid var(--line);
+    border-radius: 8px; padding: 12px 14px; overflow-x: auto;
+  }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--panel); }
+  td:first-child { min-width: 96px; }
+  ol, ul { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 18px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card b { display: block; margin-bottom: 4px; }
+  .card span { color: var(--muted); font-size: 13.5px; }
+  .note, .warn, .tip {
+    border-radius: 8px; padding: 12px 16px; margin: 14px 0; border: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .note { border-left: 4px solid var(--accent); }
+  .warn { border-left: 4px solid var(--warn); }
+  .tip  { border-left: 4px solid var(--ok); }
+  .note b, .warn b, .tip b { display: block; margin-bottom: 2px; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+  .flow .box { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 13.5px; }
+  .flow .arr { color: var(--muted); }
+  .tb {
+    display: inline-flex; gap: 6px; background: #2b2b2b; border: 1px solid #444; border-radius: 6px; padding: 6px;
+    font-size: 12px; margin: 6px 0;
+  }
+  .tb span { background: #3a3a3a; border: 1px solid #555; border-radius: 4px; padding: 3px 8px; color: #ddd; }
+  .tb .m { background: #7a2f2f; } .tb .s { background: #7a7a2f; }
+  .tb .new { background: #1d5a73; border-color: var(--accent); color: #fff; }
+  .badge { display: inline-block; font-size: 11.5px; border-radius: 10px; padding: 1px 8px; margin-left: 6px; vertical-align: middle; }
+  .b-ok { background: rgba(93,187,126,.18); color: var(--ok); }
+  .b-warn { background: rgba(229,122,100,.18); color: var(--warn); }
+  .flag { font-family: var(--mono); font-size: 12.5px; color: var(--warn); white-space: nowrap; }
+  footer { margin-top: 60px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 860px) {
+    .wrap { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; }
+    main { padding: 28px 20px 60px; }
+  }
+  @media print {
+    nav { display: none; } .wrap { display: block; }
+    body { background: #fff; color: #111; }
+    main { max-width: none; padding: 0; }
+    .card, .note, .warn, .tip, th, pre, code, kbd { background: #f4f4f4 !important; color: #111; }
+    h2 { page-break-before: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <div class="brand">Dreamscape REAPER Toolbox</div>
+  <div class="ver">사용법 · v1.0.0</div>
+  <a href="#intro">개요</a>
+  <a href="#install">설치</a>
+  <a href="#perm">폴더 권한 문제</a>
+  <div class="grp">SPAT tools</div>
+  <a href="#routing">라우팅 연동 (Name · 색)</a>
+  <a href="#names">Set Send names</a>
+  <a href="#lanes">Spat Lanes</a>
+  <a href="#overview">Spat Overview</a>
+  <div class="grp">기타 도구</div>
+  <a href="#randomize">Randomize</a>
+  <div class="grp">참고</div>
+  <a href="#workflow">권장 작업 순서</a>
+  <a href="#live">라이브 플레이백 주의</a>
+  <a href="#trouble">문제 해결</a>
+  <a href="#uninstall">되돌리기 · 삭제</a>
+  <a href="#tech">기술 메모</a>
+</nav>
+
+<main>
+<h1>Dreamscape REAPER Toolbox</h1>
+<p class="sub">ReaVolution(REAPER) + SPAT Revolution 작업을 줄이기 위한 Dreamscape 도구 모음 · v1.0.0</p>
+
+<section id="intro">
+<div class="cards">
+  <div class="card"><b>라우팅 연동</b><span>Spat 라우팅과 동시에 Send 플러그인 Name과 색이 자동으로 들어갑니다.</span></div>
+  <div class="card"><b>Set Send names</b><span>이미 만든 ToSpat 트랙의 Name을 한 번에 채웁니다.</span></div>
+  <div class="card"><b>Spat Lanes</b><span>Send 파라미터의 Automation 레인을 여러 트랙에 한 번에 표시합니다.</span></div>
+  <div class="card"><b>Spat Overview</b><span>모든 Send의 상태를 표로 보고, 문제를 찾고, 점검 리포트를 저장합니다.</span></div>
+  <div class="card"><b>Randomize</b><span>선택한 엔벌로프에 랜덤 Automation Item을 생성합니다.</span></div>
+</div>
+<table>
+  <tr><th>필요 환경</th><th>내용</th></tr>
+  <tr><td>REAPER</td><td>7 이상 (REAPER 7.79 / macOS에서 확인)</td></tr>
+  <tr><td>SPAT tools</td><td>SPAT Revolution Send 플러그인(FLUX). 라우팅 연동은 ReaVolution이 필요합니다.</td></tr>
+  <tr><td>Randomize</td><td>추가 확장 기능 없이 동작합니다. SWS·ReaImGui가 필요 없습니다.</td></tr>
+</table>
+</section>
+
+<section id="install">
+<h2>설치</h2>
+<ol>
+  <li><code>Dreamscape-REAPER-Toolbox-1.0.0.zip</code>을 원하는 위치에 풉니다. 설치가 끝나면 이 폴더는 지워도 됩니다.</li>
+  <li>REAPER에서 <b>Actions → Show action list…</b>를 엽니다. 단축키는 <kbd>?</kbd>입니다.</li>
+  <li>오른쪽 아래 <b>New action… → Load ReaScript…</b>를 누르고 <code>Dreamscape_Toolbox_Install.lua</code>를 선택합니다.<br>
+      <span style="color:var(--muted)">파일 선택 창에서 <kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>를 누르면 경로를 직접 입력할 수 있습니다.</span></li>
+  <li>등록된 설치 스크립트를 실행하고 안내 창에서 <b>OK</b>를 누릅니다.</li>
+  <li>결과 창을 확인하고 <b>REAPER를 재시작</b>합니다.</li>
+</ol>
+
+<h3>설치 스크립트가 하는 일</h3>
+<table>
+  <tr><th>단계</th><th>내용</th></tr>
+  <tr><td>도구 설치</td><td>스크립트를 <code>REAPER 리소스 폴더/Scripts/Dreamscape REAPER Toolbox/</code>에 복사하고 Action list에 등록합니다.</td></tr>
+  <tr><td>라우팅 연동</td><td>ReaVolution의 <code>Routing/jlp_Send Track Channels to Spat Revolution.lua</code>에 Name·색 자동 입력을 추가합니다. 원본은 <code>.bak</code>으로 백업합니다. 설치된 ReaVolution 버전이 달라 코드를 넣을 위치를 찾지 못하면 파일을 바꾸지 않습니다.</td></tr>
+  <tr><td>툴바 버튼</td><td>ReaVolution의 M / S 버튼이 있는 툴바를 찾아 그 뒤에 버튼 3개를 추가합니다. 그 툴바가 없으면 Main toolbar에 추가합니다. 추가 전에 <code>reaper-menu.ini.dreamscape-backup</code>으로 백업합니다.</td></tr>
+</table>
+<p>설치 후 툴바 모습:</p>
+<div class="tb"><span class="m">M</span><span class="s">S</span><span>Autom. panel</span><span class="new">Randomize</span><span class="new">Spat Overview</span><span class="new">Spat Lanes</span></div>
+<p>창으로 열리는 도구의 버튼은 창이 열려 있는 동안 불이 들어옵니다. 다시 누르면 창이 닫힙니다.</p>
+
+<div class="tip"><b>업데이트 · 재설치</b>새 버전으로 업데이트할 때도 설치 스크립트를 다시 실행하면 됩니다. 이미 적용된 패치와 버튼은 건너뜁니다. 실행 전에 Spat Overview, Spat Lanes, Randomize 창을 닫아 주세요.</div>
+<div class="warn"><b>재시작 전에는 툴바를 편집하지 마세요</b>REAPER는 실행 중에 툴바 설정을 메모리에 들고 있습니다. 재시작하기 전에 툴바를 직접 수정하면 설치 스크립트가 추가한 버튼이 덮어써질 수 있습니다.</div>
+</section>
+
+<section id="perm">
+<h2>폴더 권한 문제</h2>
+<p>ReaVolution을 <code>/Applications</code>에 설치한 맥에서는 REAPER가 자기 설정 폴더에 쓰지 못하는 경우가 있습니다. 이때 나타나는 증상은 다음과 같습니다.</p>
+<ul>
+  <li>스크립트를 불러올 때 <b>"Error saving keyboard binding"</b> 경고가 뜹니다.</li>
+  <li>REAPER를 다시 열면 등록한 액션이나 단축키가 사라집니다.</li>
+  <li>설치 스크립트가 <b>"REAPER cannot write to its own folder"</b>를 표시하고 멈춥니다.</li>
+</ul>
+<p>터미널에서 아래 명령을 한 번 실행하고 관리자 암호를 입력한 뒤, 설치 스크립트를 다시 실행합니다. 경로는 설치 스크립트 안내 창에 표시된 경로를 사용하세요.</p>
+<pre>sudo chown -R $(whoami) "/Applications/ReaVolution"</pre>
+</section>
+
+<section id="routing">
+<h2>라우팅 연동 — Name · 색 자동 입력</h2>
+<p>기존 ReaVolution 작업 방식은 그대로입니다. 트랙을 우클릭해 <b>Spat Revolution → Route selected tracks to Spat Revolution</b>을 실행하면 다음 내용이 자동으로 들어갑니다.</p>
+<div class="flow">
+  <div class="box">원본 트랙 <b>claudetest</b> (색 지정)</div><div class="arr">→</div>
+  <div class="box">새 트랙 <b>claudetest tr1 ToSpat</b><br>트랙 색 = 원본 색</div><div class="arr">→</div>
+  <div class="box">Send 플러그인<br>Name = <b>claudetest</b> · Color = 원본 색</div>
+</div>
+<ul>
+  <li>원본 트랙에 색이 없으면 기본 색(하늘색)을 그대로 둡니다.</li>
+  <li>멀티버스 폴더는 자식 트랙 색을 먼저 쓰고, 자식 트랙에 색이 없으면 폴더 색을 씁니다.</li>
+  <li>Name이나 색을 넣지 못한 트랙이 있으면 마지막에 오류 창으로 알려 줍니다.</li>
+</ul>
+<div class="note"><b>색은 REAPER 안에서만 맞춰집니다</b>SPAT Revolution은 소스가 룸에 라우팅된 뒤에 플러그인 화면에서 색을 직접 바꿨을 때만 색을 반영합니다. Local Audio Path 작업 흐름에서는 스크립트로 이를 대신할 방법이 없습니다. SPAT 화면의 색까지 맞추려면 룸 라우팅 후 플러그인의 Color를 직접 다시 지정하세요. Name은 정상적으로 전달됩니다.</div>
+</section>
+
+<section id="names">
+<h2>Set Send names</h2>
+<p>라우팅 연동을 설치하기 전에 만들었거나 Name이 비어 있는 ToSpat 트랙에 씁니다. Action list에서 <code>Dreamscape_Spat set Send names</code>를 찾아 실행합니다.</p>
+<ol>
+  <li><code>… tr1 ToSpat</code> 트랙들을 선택합니다.</li>
+  <li>스크립트를 실행합니다. 트랙 이름에서 <code> tr숫자</code> 앞부분이 플러그인 Name에 들어갑니다.</li>
+</ol>
+<table>
+  <tr><th>트랙 이름</th><th>플러그인 Name</th></tr>
+  <tr><td><code>claudetest tr1 ToSpat</code></td><td><code>claudetest</code></td></tr>
+  <tr><td><code>보컬 리드 tr12 ToSpat</code></td><td><code>보컬 리드</code></td></tr>
+</table>
+<p>Send 플러그인이 없는 트랙이나 이름에 <code> tr숫자</code>가 없는 트랙은 건너뛰고 결과를 알려 줍니다. <kbd>⌘</kbd>+<kbd>Z</kbd> 한 번이면 이번에 바꾼 Name이 모두 되돌아갑니다.</p>
+</section>
+
+<section id="lanes">
+<h2>Spat Lanes — Automation 레인 일괄 표시</h2>
+<p>툴바의 <b>Spat Lanes</b> 버튼으로 엽니다. 일반 창으로 쓰거나 Dock에 붙일 수 있습니다.</p>
+<ol>
+  <li><b>트랙을 선택합니다.</b> ToSpat 트랙을 선택해도 되고 원본 트랙을 선택해도 됩니다. 원본 트랙을 선택하면 그 트랙이 보내는 ToSpat 트랙에 적용됩니다.</li>
+  <li><b>파라미터를 체크합니다.</b> 창에 글자를 입력하면 목록이 걸러집니다(예: <code>azi</code>). <kbd>Esc</kbd>를 누르면 필터가 지워집니다.</li>
+  <li><b>버튼을 누릅니다.</b></li>
+</ol>
+<table>
+  <tr><th>버튼</th><th>동작</th></tr>
+  <tr><td><b>Show</b> (<kbd>Enter</kbd>)</td><td>체크한 파라미터의 레인을 선택한 모든 트랙에 만들고 표시합니다.</td></tr>
+  <tr><td><b>Hide</b></td><td>체크한 레인을 숨깁니다. 그려 둔 오토메이션 데이터는 지워지지 않습니다.</td></tr>
+  <tr><td><b>Show only</b></td><td>체크한 레인만 표시하고 나머지 Spat Send 레인은 숨깁니다.</td></tr>
+  <tr><td><b>Tick all / Untick</b></td><td>지금 필터로 보이는 항목을 한꺼번에 체크하거나 해제합니다.</td></tr>
+  <tr><td><b>Reload</b></td><td>파라미터 목록을 다시 읽습니다.</td></tr>
+  <tr><td><b>Dock / Undock</b></td><td>창을 Dock에 붙이거나 다시 떼어냅니다.</td></tr>
+</table>
+<p>체크한 항목, 창 크기, Dock 상태는 저장되어 다음에 열 때도 유지됩니다. 레인 작업은 Undo 한 번으로 되돌릴 수 있습니다.</p>
+</section>
+
+<section id="overview">
+<h2>Spat Overview — Send 개요 · 점검</h2>
+<p>툴바의 <b>Spat Overview</b> 버튼으로 엽니다. 프로젝트의 모든 Send 플러그인이 한 줄씩 표시되고, 프로젝트가 바뀌면 표가 자동으로 새로고침됩니다.</p>
+
+<h3>표의 열</h3>
+<table>
+  <tr><th>열</th><th>내용</th></tr>
+  <tr><td>■ (색)</td><td>플러그인 Color</td></tr>
+  <tr><td>Idx</td><td>Send Index. SPAT Revolution의 소스 번호입니다.</td></tr>
+  <tr><td>Track / Name</td><td>트랙 이름과 플러그인 Name. Name이 원본과 다르면 주황색으로 표시됩니다.</td></tr>
+  <tr><td>Azi / Dist / Elev</td><td>현재 위치값 (도, m)</td></tr>
+  <tr><td>LAP / Thru</td><td>켜짐(On) / 꺼짐(Off)</td></tr>
+  <tr><td>Stream Ch</td><td>ReaVolution 오디오 스트림 형식(mono, stereo, 9ch, HOA3D 등)과 플러그인 채널 수</td></tr>
+  <tr><td>Out</td><td>하드웨어 출력 첫 채널(<code>HW5</code>, 여러 개면 <code>HW5+</code>)과 마스터 send(<code>Mst</code>). 없으면 <code>-</code></td></tr>
+  <tr><td>Status</td><td>문제가 없으면 <span class="badge b-ok">OK</span>, 문제가 있으면 아래 항목을 표시합니다.</td></tr>
+</table>
+
+<h3>Status 표시 항목</h3>
+<table>
+  <tr><th>표시</th><th>의미</th><th>확인할 것</th></tr>
+  <tr><td class="flag">Index dup</td><td>같은 Index를 쓰는 Send가 둘 이상 있습니다.</td><td>SPAT에서 소스가 겹치지 않는지 확인하고, 플러그인에서 Index를 직접 바꿉니다.</td></tr>
+  <tr><td class="flag">No name</td><td>Name이 비어 있거나 기본값("Track Name")입니다.</td><td>Fix names</td></tr>
+  <tr><td class="flag">Name != source</td><td>Name이 원본 트랙 이름과 다릅니다.</td><td>의도한 이름이 아니면 Fix names</td></tr>
+  <tr><td class="flag">No source</td><td>이 ToSpat 트랙에 신호를 보내는 원본 트랙이 없습니다.</td><td>원본 트랙을 지웠거나 send가 끊어졌는지 확인합니다.</td></tr>
+  <tr><td class="flag">Source muted / solo</td><td>원본 트랙이 뮤트 또는 솔로 상태입니다.</td><td>공연 전 해제 여부</td></tr>
+  <tr><td class="flag">Muted</td><td>ToSpat 트랙 자체가 뮤트되어 있습니다.</td><td>공연 전 해제 여부</td></tr>
+  <tr><td class="flag">Bypassed / Offline</td><td>Send 플러그인이 꺼져 있거나 오프라인입니다.</td><td>FX 창에서 플러그인을 켭니다.</td></tr>
+  <tr><td class="flag">Ch mismatch</td><td>오디오 스트림 채널 수와 플러그인 채널 수가 다릅니다.</td><td>스트림 설정이나 플러그인 채널 수를 확인합니다.</td></tr>
+  <tr><td class="flag">Track ch &lt; plugin</td><td>트랙 채널 수가 플러그인 채널 수보다 적습니다.</td><td>트랙 채널 수를 늘립니다.</td></tr>
+  <tr><td class="flag">LAP off</td><td>Local Audio Path가 꺼져 있습니다.</td><td>플러그인에서 LAP를 켭니다.</td></tr>
+</table>
+<div class="note"><b>홀수 채널 스트림</b>REAPER 트랙은 짝수 채널만 가질 수 있습니다. 그래서 9ch 스트림의 플러그인은 10으로 표시되지만, SPAT Revolution에서는 9채널로 정상 인식됩니다. 이 경우(스트림이 홀수이고 플러그인이 1 많을 때)는 Ch mismatch로 표시하지 않습니다.</div>
+
+<h3>버튼과 조작</h3>
+<table>
+  <tr><th>조작</th><th>동작</th></tr>
+  <tr><td><b>Fix names</b></td><td>Name을 원본 트랙 이름으로 맞춥니다. 표에서 선택한 행이 있으면 그 행에만, 없으면 전체에 적용합니다. 버튼에 <code>(selected)</code> 또는 <code>(all)</code>로 표시됩니다.</td></tr>
+  <tr><td><b>Export report</b></td><td>점검 리포트를 텍스트 파일로 저장하고 엽니다. 자세한 내용은 아래를 참고하세요.</td></tr>
+  <tr><td><b>Refresh</b></td><td>표를 즉시 다시 읽습니다.</td></tr>
+  <tr><td>행 클릭</td><td>그 트랙을 선택하고 화면을 그 트랙으로 이동합니다.</td></tr>
+  <tr><td><kbd>⌘</kbd> / <kbd>Shift</kbd> + 클릭</td><td>여러 행을 선택합니다.</td></tr>
+  <tr><td>더블클릭</td><td>Send 플러그인 창을 엽니다.</td></tr>
+</table>
+
+<h3>점검 리포트 (Export report)</h3>
+<p>공연 전 체크리스트로 쓰기 좋은 텍스트 파일입니다. 파일 이름은 <code>SpatSend_check_날짜_시간.txt</code>이고, 프로젝트 폴더에 저장됩니다. 프로젝트를 아직 저장하지 않았으면 바탕화면에 저장됩니다.</p>
+<pre>SPAT Send pre-show check
+Project : show.RPP
+Date    : 2026-12-02 19:30
+Sends   : 24    with issues: 2
+
+== ISSUES ==
+[ ] Idx 7    Vocal tr7 ToSpat  ->  Source muted
+[ ] Idx 12   Keys tr12 ToSpat  ->  LAP off
+
+== ALL SENDS ==
+Idx  Track               Name      Azi   Dist  Elev  LAP  Thru  Stream Ch   Out   Status
+1    Kick tr1 ToSpat     Kick      0     2.0   0     On   On    mono 1      -     OK
+…</pre>
+<p>재생·녹음 중에는 창 위쪽에 <i>auto refresh paused during playback</i>가 표시되고 자동 새로고침이 멈춥니다. Fix names도 재생 중에는 실행되지 않습니다.</p>
+</section>
+
+<section id="randomize">
+<h2>Randomize</h2>
+<p>선택한 트랙의 FX · Pan · Width · Volume 엔벌로프에 랜덤 Automation Item을 생성합니다. 툴바의 <b>Randomize</b> 버튼으로 엽니다.</p>
+<ol>
+  <li>대상 엔벌로프의 선이나 패널을 클릭해 <b>엔벌로프를 선택</b>합니다. 트랙만 선택해서는 안 됩니다.</li>
+  <li>Time selection을 지정합니다. 선택하지 않으면 프로젝트 처음부터 마지막 아이템 끝까지 적용됩니다.</li>
+  <li>모드(Step / Linear / Smooth + hold), 주기(Project BPM / Custom BPM / ms), Hold, Timing variation, Min / Max, Seed를 정하고 미리보기를 확인합니다.</li>
+  <li>재생을 멈춘 뒤 <b>Generate automation item</b>을 누릅니다. Undo 한 번으로 되돌릴 수 있습니다.</li>
+</ol>
+<p>생성된 아이템의 이름 영역을 더블클릭하면 Amplitude · Baseline · Start offset · Play rate · Loop를 조절할 수 있습니다. 자세한 설명은 <code>randomize/README.md</code>를 참고하세요.</p>
+</section>
+
+<section id="workflow">
+<h2>권장 작업 순서</h2>
+<ol>
+  <li>원본 트랙을 만들고 <b>트랙 색</b>과 ReaVolution <b>오디오 스트림</b>을 지정합니다.</li>
+  <li>트랙들을 선택하고 <b>Route selected tracks to Spat Revolution</b>을 실행합니다. Name과 색이 자동으로 들어갑니다.</li>
+  <li><b>Spat Overview</b>를 열어 Index dup, LAP off, Ch mismatch 같은 문제가 없는지 확인합니다.</li>
+  <li>SPAT Revolution에서 소스를 룸에 라우팅합니다.</li>
+  <li><b>Spat Lanes</b>로 필요한 오토메이션 레인을 한 번에 꺼내 작업합니다.</li>
+  <li>공연 전에 <b>Export report</b>로 점검 리포트를 남기고, Overview 창을 닫습니다.</li>
+</ol>
+</section>
+
+<section id="live">
+<h2>라이브 플레이백 주의</h2>
+<table>
+  <tr><th>도구</th><th>플레이백 영향</th></tr>
+  <tr><td>라우팅 연동 · Set Send names</td><td><span class="badge b-ok">없음</span> 실행할 때 한 번만 동작합니다. Name과 색은 플러그인 상태에 저장되므로, 도구가 없는 컴퓨터에서 프로젝트를 열어도 유지됩니다.</td></tr>
+  <tr><td>Spat Lanes</td><td><span class="badge b-ok">거의 없음</span> 열어 두면 선택한 트랙만 가볍게 확인합니다.</td></tr>
+  <tr><td>Spat Overview</td><td><span class="badge b-warn">공연 중 닫기</span> 새로고침할 때 모든 Send의 상태 데이터를 읽습니다. 재생 중에는 자동으로 멈추지만, 창을 닫아 두는 것이 가장 안전합니다.</td></tr>
+  <tr><td>Fix names · Set Send names</td><td><span class="badge b-warn">공연 중 실행 금지</span> 플러그인 상태를 다시 쓰면 플러그인이 상태를 다시 불러옵니다. 그 순간 LAP나 소리가 끊길 수 있습니다.</td></tr>
+</table>
+</section>
+
+<section id="trouble">
+<h2>문제 해결</h2>
+<table>
+  <tr><th>증상</th><th>원인 · 해결</th></tr>
+  <tr><td>"Error saving keyboard binding" 경고</td><td>REAPER 폴더 쓰기 권한 문제입니다. <a href="#perm">폴더 권한 문제</a>를 참고하세요.</td></tr>
+  <tr><td>재시작 후 툴바 버튼이 없음</td><td>설치 결과 창에서 "toolbar" 줄을 확인하세요. 툴바를 찾지 못했다면 툴바를 우클릭해 Customize toolbar에서 직접 추가합니다. Action list에서 <code>Dreamscape_Spat</code>으로 검색하면 찾을 수 있습니다.</td></tr>
+  <tr><td>라우팅해도 Name이 비어 있음</td><td>설치 결과 창에 "ReaVolution routing script is a different version"이 있었다면, 설치된 ReaVolution 버전이 달라 패치가 적용되지 않은 것입니다. 그동안은 Set Send names를 사용하세요.</td></tr>
+  <tr><td>Overview에서 값이 <code>?</code>로 나옴</td><td>플러그인 파라미터 이름이 예상과 다른 버전입니다. 창 스크린샷과 SPAT 플러그인 버전을 Dreamscape에 전달해 주세요.</td></tr>
+  <tr><td>SPAT 화면의 소스 색이 다름</td><td>알려진 한계입니다. <a href="#routing">라우팅 연동</a>의 안내를 참고하세요.</td></tr>
+  <tr><td>Action list에 같은 도구가 두 개 보임</td><td>설치 전에 개별로 등록했던 스크립트가 남아 있는 것입니다. 이전 항목을 Action list에서 지우면 됩니다.</td></tr>
+</table>
+</section>
+
+<section id="uninstall">
+<h2>되돌리기 · 삭제</h2>
+<ul>
+  <li><b>라우팅 연동:</b> ReaVolution <code>Routing</code> 폴더에서 <code>jlp_Send Track Channels to Spat Revolution.lua</code>를 지우고, <code>.lua.bak</code> 파일의 <code>.bak</code>을 지웁니다.</li>
+  <li><b>툴바:</b> 툴바를 우클릭해 버튼만 지웁니다. 또는 REAPER를 종료한 뒤 리소스 폴더의 <code>reaper-menu.ini.dreamscape-backup</code> 이름을 <code>reaper-menu.ini</code>로 바꿉니다.</li>
+  <li><b>도구:</b> <code>Scripts/Dreamscape REAPER Toolbox</code> 폴더를 지우고, Action list에서 해당 항목을 제거합니다.</li>
+</ul>
+<p>REAPER 리소스 폴더는 <b>Options → Show REAPER resource path in explorer/finder</b>로 열 수 있습니다.</p>
+</section>
+
+<section id="tech">
+<h2>기술 메모</h2>
+<ul>
+  <li>SPAT Send 플러그인의 Name과 Color는 자동화 파라미터가 아니라 VST 상태 데이터에 저장됩니다. 그래서 <code>TrackFX_Get/SetNamedConfigParm(…, "vst_chunk")</code>로 읽고 씁니다.</li>
+  <li>문자열 형식은 <code>int32 LE 길이 + UTF-16LE</code>입니다. Name은 상태 데이터 끝에서 68바이트 앞에 있는 <code>10 00 00 00</code> 표시 바로 앞에 있습니다.</li>
+  <li>Color는 상태 데이터 맨 끝 4바이트이고, 바이트 순서는 B G R A입니다. 기본값은 <code>f9 cc 00 ff</code> = R0 G204 B249입니다.</li>
+  <li>ReaVolution 패치는 원본 파일의 기준 문장 6곳 뒤에 코드를 끼워 넣는 방식입니다. ReaVolution 원본 코드는 패키지에 포함하지 않습니다.</li>
+</ul>
+</section>
+
+<footer>Dreamscape · Dreamscape REAPER Toolbox v1.0.0</footer>
+</main>
+</div>
+</body>
+</html>
