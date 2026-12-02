@@ -153,7 +153,7 @@ end
 local function reset()
   pts={{t=-1,v=0.1,shape=0},{t=0,v=0.3,shape=0},{t=1,v=0.7,shape=0},{t=2,v=0.2,shape=2},{t=3,v=0.5,shape=0}}
   refresh=0; undos=0; fail_insert=false; recording=0; items={}; selection={0,2}; tag='PANENV2'
-  mock_version='7.86/x64'
+  mock_version='7.86/x64';chunk_skew=nil
 end
 local function item_points(index)
   assert(index>=0,'Randomize must never write directly to the underlying envelope')
@@ -165,11 +165,37 @@ local function mock_undo()
   MOCK_PROJECT_REVISION=MOCK_PROJECT_REVISION+1
 end
 RANDOMIZE_MOCK_UNDO=mock_undo
+RANDOMIZE_MOCK_ITEMS=function()return items end
+chunk_states={}
 reaper={
   GetAppVersion=function()return mock_version end,
   ValidatePtr2=function()return true end,GetPlayStateEx=function()return recording end,
-  GetEnvelopeStateChunk=function()snapshot={pts=deepcopy(pts),items=deepcopy(items)};return true,'<'..tag..'\n>'end,
-  SetEnvelopeStateChunk=function()pts=deepcopy(snapshot.pts);items=deepcopy(snapshot.items);return true end,
+  -- The chunk lists automation items as POOLEDENVINST lines in index order,
+  -- like REAPER. Setting a chunk with item lines removed deletes those items.
+  GetEnvelopeStateChunk=function()
+    local lines={'<'..tag}
+    for _,it in ipairs(items) do
+      lines[#lines+1]=('POOLEDENVINST %d %.14f %.14f 0 1 0 0 0 0'):format(it.D_POOL_ID,it.D_POSITION+(chunk_skew or 0),it.D_LENGTH)
+    end
+    for _,pt in ipairs(pts) do lines[#lines+1]=('PT %.14f %.14f %d'):format(pt.t,pt.v,pt.shape) end
+    lines[#lines+1]='>'
+    local text=table.concat(lines,'\n')
+    chunk_states[text]={pts=deepcopy(pts),items=deepcopy(items)}
+    return true,text
+  end,
+  SetEnvelopeStateChunk=function(_,text)
+    local state=chunk_states[text]
+    if state then pts=deepcopy(state.pts);items=deepcopy(state.items);return true end
+    local keep={}
+    for pos,len in text:gmatch('POOLEDENVINST %d+ (%S+) (%S+)') do keep[#keep+1]={tonumber(pos),tonumber(len)} end
+    local kept,k={},1
+    for _,it in ipairs(items) do
+      local w=keep[k]
+      if w and math.abs(w[1]-it.D_POSITION)<1e-9 and math.abs(w[2]-it.D_LENGTH)<1e-9 then kept[#kept+1]=it;k=k+1 end
+    end
+    assert(k==#keep+1,'Mock: chunk item lines do not match the items')
+    items=kept;return true
+  end,
   -- Deliberately nonlinear: a linear mock would hide amplitude/display bugs.
   ScaleToEnvelopeMode=function(mode,v)return mode==1 and math.sqrt(v)*100 or v end,
   get_config_var_string=function()return true,'0'end,
@@ -254,10 +280,56 @@ test('Context resolves selected time and automatic media extent',function()
   reset();local c,e=M.context(0);assert(c,e);assert(c.a==0 and c.b==2 and c.minimum==-1)
   selection={0,0};c,e=M.context(0);assert(c,e);assert(c.a==0 and c.b==10)
 end)
-test('Overlapping automation items and unsupported envelopes are rejected',function()
-  reset();items={existing_item(0.5,1)};local c,e=M.context(0);assert(c and c.blocker:match('overlaps'))
-  assert(not M.apply(c,gen(config{},0,2)));assert(undos==0 and #items==1)
+test('Overlapping automation items are replaced in one Undo; unsupported envelopes are rejected',function()
+  reset();items={existing_item(0.5,1)};local c,e=M.context(0)
+  assert(c and not c.blocker and c.replace:match('replaces 1 automation item') and not c.replace:match('outside'),e)
+  local n,err,index,replaced=M.apply(c,gen(config{},0,2));assert(n,err)
+  assert(replaced==1 and index==0 and #items==1 and items[1].name=='Randomize' and items[1].D_POOL_ID~=100 and undos==2)
+  near(items[1].D_POSITION,0);near(items[1].D_LENGTH,2)
+  mock_undo();assert(#items==1 and items[1].D_POOL_ID==100)
   reset();tag='TEMPOENVEX';c,e=M.context(0);assert(not c and e:match('not supported'))
+end)
+test('Items extending outside the range are removed completely and announced',function()
+  reset();items={existing_item(-1,2),existing_item(1.5,2),existing_item(5,1)}
+  local c=M.context(0);assert(c.replace:match('replaces 2 automation items') and c.replace:match('outside'))
+  local n,err,index,replaced=M.apply(c,gen(config{},0,2));assert(n,err)
+  assert(replaced==2 and #items==2 and items[1].name=='Randomize');near(items[2].D_POSITION,5)
+end)
+test('Items that only touch the range boundary are kept',function()
+  reset();items={existing_item(-1,1),existing_item(2,1)}
+  local c=M.context(0);assert(not c.replace)
+  local n,err,_,replaced=M.apply(c,gen(config{},0,2));assert(n,err);assert(replaced==0 and #items==3)
+end)
+test('A chunk that does not match the items is never written',function()
+  reset();items={existing_item(0.5,1)};chunk_skew=0.25
+  local c=M.context(0);local n,e=M.apply(c,gen(config{},0,2))
+  assert(not n and e:match('restored') and e:match('match'));assert(#items==1 and items[1].D_POOL_ID==100 and refresh==0 and undos==2)
+end)
+test('Failure after replacing restores the replaced items',function()
+  reset();items={existing_item(0.5,1)};fail_insert=true
+  local n,e=M.apply(M.context(0),gen(config{},0,2))
+  assert(not n and e:match('restored'));assert(#items==1 and items[1].D_POOL_ID==100 and #pts==5)
+end)
+test('Drag values follow the start value, fine mode lowers sensitivity, limits hold',function()
+  local c=config{ms=500,bpm=120,hold=35,low=20,high=80,seed=10}
+  assert(M.drag_value(c,'ms',500,20)==610 and M.drag_value(c,'ms',500,20*M.FINE)==510)
+  assert(M.drag_value(c,'ms',500,-2000)==1 and M.drag_value(c,'ms',500,5000)==100000)
+  assert(M.drag_value(c,'hold',35,10)==40 and M.drag_value(c,'hold',35,10*M.FINE)==36)
+  assert(M.drag_value(c,'bpm',120,3)==121.5 and M.drag_value(c,'bpm',120,1*M.FINE)==120.1)
+  assert(M.drag_value(c,'low',20,400)==80 and M.drag_value(c,'high',80,-400)==20,'Min must stay <= Max')
+  assert(M.drag_value(c,'jitter',0,400)==90 and M.drag_value(c,'seed',10,-100)==1)
+  for _,key in ipairs({'ms','bpm','hold','jitter','low','high','seed'}) do
+    local v=M.drag_value(c,key,c[key],7.3);assert(M.input_value(c,key,tostring(v)),key)
+  end
+end)
+test('Mouse wheel steps, fine steps and limits',function()
+  local c=config{ms=500,bpm=120,hold=35,low=20,high=80,seed=10}
+  assert(M.wheel_value(c,'ms',1)==550 and M.wheel_value(c,'ms',1,true)==505 and M.wheel_value(c,'ms',-1)==455)
+  assert(M.wheel_value(config{ms=1},'ms',1,true)==2,'Every notch must change the value')
+  assert(M.wheel_value(c,'hold',1)==40 and M.wheel_value(c,'hold',-1,true)==34)
+  assert(M.wheel_value(c,'bpm',2)==122 and M.wheel_value(c,'bpm',1,true)==120.1)
+  assert(M.wheel_value(c,'seed',-1)==9 and M.wheel_value(config{seed=1},'seed',-1)==1)
+  assert(M.wheel_value(config{low=78,high=80},'low',1)==80)
 end)
 test('Fader volume percentages interpolate in display space',function()
   reset();local c=context();c.minimum=0;c.maximum=4;c.scaling=1;c.volume=true
@@ -386,9 +458,9 @@ test('Adjacent items keep their source and transforms when creating a new item',
   assert(items[2].D_POOL_ID~=items[1].D_POOL_ID and items[2].D_POOL_ID~=items[3].D_POOL_ID)
 end)
 
-test('New overlap after preview is rejected at apply time',function()
-  reset();local c=M.context(0);items={existing_item(1,2)}
-  local n,e=M.apply(c,gen(config{},0,2));assert(not n and e:match('overlaps') and undos==0)
+test('An item added after the preview is still replaced at apply time',function()
+  reset();local c=M.context(0);assert(not c.replace);items={existing_item(1,2)}
+  local n,e,_,replaced=M.apply(c,gen(config{},0,2));assert(n,e);assert(replaced==1 and #items==1 and items[1].name=='Randomize')
 end)
 
 test('Bypassed envelope is blocked with an operational explanation',function()
@@ -398,7 +470,7 @@ test('Bypassed envelope is blocked with an operational explanation',function()
 end)
 test('Preview remains available on an occupied range without changing the existing item',function()
   reset();assert(M.apply(context(),gen(config{},0,2)))
-  local c,e=M.context(0);assert(c and c.blocker and not e)
+  local c,e=M.context(0);assert(c and c.replace and not c.blocker and not e)
   assert(M.generate(config{},c.a,c.b,map));assert(#items==1)
 end)
 

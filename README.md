@@ -6,7 +6,7 @@ Dreamscape의 REAPER 작업 도구 모음입니다. 도구마다 폴더가 따�
 
 | 도구 | 버전 | 용도 | 안내 |
 |---|---|---|---|
-| **Randomize** | 1.5.0 | 선택한 트랙 엔벌로프에 랜덤 Automation Item 생성 | [randomize/README.md](randomize/README.md) |
+| **Randomize** | 1.6.0 | 선택한 트랙 엔벌로프에 랜덤 Automation Item 생성 | [randomize/README.md](randomize/README.md) |
 | **SPAT tools** | 1.0.0 | SPAT Revolution Send 플러그인 Name·색 자동 입력, Automation 레인 일괄 표시, Send 개요·점검 | [spat/README.md](spat/README.md) |
 
 ## 설치 (새 컴퓨터)
@@ -58,6 +58,6 @@ spat/                            SPAT Revolution 도구
 
 ## 검증 상태
 
-- **Randomize 1.5.0:** [randomize/README.md](randomize/README.md)의 검증 상태를 따릅니다.
+- **Randomize 1.6.0:** [randomize/README.md](randomize/README.md)의 검증 상태를 따릅니다.
 - **SPAT tools 1.0.0:** 개별 스크립트는 REAPER 7.79 + ReaVolution 환경에서 사용자가 직접 확인했습니다. Send 개요의 Export report만 모의 테스트로 확인했습니다.
 - **설치 스크립트:** 모의 REAPER 환경에서 확인했고, 실제 REAPER에서는 아직 실행하지 않았습니다. 모의 테스트 항목은 스크립트 복사·등록, CRLF 원본에 대한 ReaVolution 패치 결과 일치, 백업, 툴바 탐지와 버튼 추가, 재실행 시 중복 방지입니다.

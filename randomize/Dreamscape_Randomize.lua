@@ -1,10 +1,10 @@
 -- @description Dreamscape Randomize - random automation item generator
--- @version 1.5.0
+-- @version 1.6.0
 -- @author Dreamscape
 -- @about Standalone Lua ReaScript. No SWS or ReaImGui required.
 -- Track FX / pan / width / volume envelopes. See README.md.
 
-local M = {VERSION = '1.5.0', MAX_POINTS = 150000, HISTORY_LIMIT = 10}
+local M = {VERSION = '1.6.0', MAX_POINTS = 150000, HISTORY_LIMIT = 10}
 local function finite(x) return type(x) == 'number' and x == x and math.abs(x) < math.huge end
 local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 local function copy(t) local o = {}; for k,v in pairs(t) do o[k]=v end; return o end
@@ -103,6 +103,43 @@ function M.input_value(cfg,key,value)
   local ok,err=M.validate(next_cfg)
   if not ok then return nil,err end
   return next_cfg
+end
+-- Drag / mouse-wheel adjustment of the numeric fields. Drag values are
+-- computed from the value at the start of the drag, so FINE mode (Cmd on
+-- macOS, Ctrl on Windows) only lowers the sensitivity; values keep the same
+-- resolution. Milliseconds change proportionally because they span 1-100,000.
+M.FINE=0.1
+local NUDGE={ms={exp=1.01,wheel=1.1,fine_wheel=1.01,dec=0},
+  bpm={step=0.5,wheel=1,fine_wheel=0.1,dec=1},
+  hold={step=0.5,wheel=5,fine_wheel=1,dec=0},jitter={step=0.5,wheel=5,fine_wheel=1,dec=0},
+  low={step=0.5,wheel=5,fine_wheel=1,dec=0},high={step=0.5,wheel=5,fine_wheel=1,dec=0},
+  seed={step=0.5,wheel=1,fine_wheel=1,dec=0}}
+local LIMITS={ms={1,100000},bpm={1,1000},hold={0,100},jitter={0,90},low={0,100},high={0,100},seed={1,2147483646}}
+local function round_to(v,dec) local m=10^dec;return math.floor(v*m+0.5)/m end
+function M.bound(cfg,key,v)
+  local lim=LIMITS[key];if not lim or not finite(v) then return nil end
+  v=clamp(v,lim[1],lim[2])
+  if key=='low' then v=math.min(v,cfg.high) elseif key=='high' then v=math.max(v,cfg.low) end
+  if NUDGE[key].dec==0 then v=math.floor(v+0.5) end
+  return v
+end
+-- pixels: upward drag distance in GUI units, already multiplied by M.FINE in fine mode.
+function M.drag_value(cfg,key,base,pixels)
+  local n=NUDGE[key];if not n or not finite(base) or not finite(pixels) then return nil end
+  local v=n.exp and base*(n.exp^pixels) or base+pixels*n.step
+  return M.bound(cfg,key,round_to(v,n.dec))
+end
+-- notches: whole wheel steps, positive = up.
+function M.wheel_value(cfg,key,notches,fine)
+  local n=NUDGE[key];local base=cfg[key];if not n or not finite(base) then return nil end
+  local v
+  if n.exp then
+    v=round_to(base*((fine and n.fine_wheel or n.wheel)^notches),0)
+    if v==base then v=base+(notches>0 and 1 or -1) end
+  else
+    v=round_to(base+notches*(fine and n.fine_wheel or n.wheel),n.dec)
+  end
+  return M.bound(cfg,key,v)
 end
 -- Independent value/timing streams: changing the timing variation does not
 -- change the sequence of destination values. Park-Miller using exact doubles.
@@ -245,18 +282,62 @@ function M.envelope_value(ctx,v)
   return R.ScaleToEnvelopeMode(ctx.scaling,ctx.minimum+v*(ctx.maximum-ctx.minimum))
 end
 
--- Adjacent items are allowed. Only a positive-duration intersection conflicts.
-function M.automation_conflict(env,a,b)
+-- Items that intersect the range with a positive duration are replaced by
+-- Generate. Adjacent items (touching only at a boundary) are kept.
+-- Returns the overlapping item indices and whether any of them extends
+-- outside the range (that item is removed completely), or nil,error.
+function M.automation_overlaps(env,a,b)
+  local list,partial={},false
   for i=0,R.CountAutomationItems(env)-1 do
     local pos=R.GetSetAutomationItemInfo(env,i,'D_POSITION',0,false)
     local len=R.GetSetAutomationItemInfo(env,i,'D_LENGTH',0,false)
     if not finite(pos) or not finite(len) or len<0 or not finite(pos+len) then
-      return 'Could not read an existing automation item.'
+      return nil,'Could not read an existing automation item.'
     end
     if len>0 and pos<b and pos+len>a then
-      return 'An automation item overlaps this range. Undo the last creation, remove the item, or choose an empty range.'
+      list[#list+1]=i
+      if pos<a-1e-9 or pos+len>b+1e-9 then partial=true end
     end
   end
+  return list,partial
+end
+function M.replace_notice(list,partial)
+  if not list or #list==0 then return nil end
+  local s=#list==1 and 'Generate replaces 1 automation item in this range.'
+    or ('Generate replaces '..#list..' automation items in this range.')
+  if partial then s=s..' An item extending outside the range is removed completely.' end
+  return s
+end
+-- ReaScript has no call that deletes an automation item. Remove the item's
+-- POOLEDENVINST line from the envelope chunk instead. Lines follow the item
+-- index order; each removed line is checked against the item's position and
+-- length first, so a chunk that does not match is never written.
+function M.delete_automation_items(env,indices)
+  if #indices==0 then return true end
+  local before=R.CountAutomationItems(env)
+  local ok,chunk=R.GetEnvelopeStateChunk(env,'',false)
+  if not ok or type(chunk)~='string' then return nil,'Could not read the envelope.' end
+  local remove={};for _,i in ipairs(indices) do remove[i]=true end
+  local nl=chunk:find('\r\n',1,true) and '\r\n' or '\n'
+  local out,index={},0
+  for line in (chunk..'\n'):gmatch('(.-)\r?\n') do
+    local pos,len=line:match('^%s*POOLEDENVINST%s+%S+%s+(%S+)%s+(%S+)')
+    if pos then
+      pos,len=tonumber(pos),tonumber(len)
+      local p=R.GetSetAutomationItemInfo(env,index,'D_POSITION',0,false)
+      local l=R.GetSetAutomationItemInfo(env,index,'D_LENGTH',0,false)
+      if not finite(pos) or not finite(len) or not finite(p) or not finite(l)
+        or math.abs(pos-p)>1e-6 or math.abs(len-l)>1e-6 then
+        return nil,'Could not match the existing automation items; nothing was changed.'
+      end
+      if not remove[index] then out[#out+1]=line end
+      index=index+1
+    else out[#out+1]=line end
+  end
+  if index~=before then return nil,'Could not match the existing automation items; nothing was changed.' end
+  if not R.SetEnvelopeStateChunk(env,table.concat(out,nl),false) then return nil,'Could not remove the existing automation items.' end
+  if R.CountAutomationItems(env)~=before-#indices then return nil,'Could not remove the existing automation items.' end
+  return true
 end
 
 function M.context(proj)
@@ -300,9 +381,10 @@ function M.context(proj)
   end
   if not finite(a) or not finite(b) then return nil,'The selected range is invalid.' end
   if b-a<0.00001 then return nil,'Select a range of at least 0.01 ms.' end
+  local overlaps,partial=M.automation_overlaps(env,a,b)
   return {proj=proj,env=env,track=track,name=name,trackname=trackname,a=a,b=b,source=source,
     minimum=minimum,maximum=maximum,label=label,volume=volume,scaling=R.GetEnvelopeScalingMode(env),
-    blocker=M.automation_conflict(env,a,b)}
+    blocker=not overlaps and partial or nil,replace=overlaps and M.replace_notice(overlaps,partial) or nil}
 end
 function M.map(proj)
   return {to_qn=function(t) return R.TimeMap2_timeToQN(proj,t) end,
@@ -331,8 +413,8 @@ function M.apply(ctx,points)
   -- DeleteEnvelopePointEx interpreted its full-source flag backwards before
   -- REAPER 7.46. CountEnvelopePointsEx does not share that compatibility bug.
   local legacy_delete=major<7 or (major==7 and minor<46)
-  local conflict=M.automation_conflict(env,a,b)
-  if conflict then return nil,conflict end
+  local overlaps,overlap_error=M.automation_overlaps(env,a,b)
+  if not overlaps then return nil,overlap_error end
   local ok,snapshot=R.GetEnvelopeStateChunk(env,'',false)
   if not ok or type(snapshot)~='string' or snapshot=='' then return nil,'Could not create an undo snapshot.' end
   if snapshot:match('[\r\n]ACT%s+0[%s\r\n]') then return nil,'This envelope is bypassed. Enable it before generating.' end
@@ -362,13 +444,19 @@ function M.apply(ctx,points)
   end)
   if not built then return nil,'Could not prepare points: '..tostring(build_error) end
   if #writes>M.MAX_POINTS then return nil,'Too many envelope points after scaling. Shorten the range or increase the interval.' end
-  local old_count=R.CountAutomationItems(env)
+  local old_count
   local item
   local undo_open,refresh_locked,modified=false,false,false
   local success,err=xpcall(function()
     R.Undo_BeginBlock2(proj);undo_open=true
     R.PreventUIRefresh(1);refresh_locked=true
     modified=true
+    -- Replace automation items that overlap the range (see delete_automation_items).
+    if #overlaps>0 then
+      local deleted,delete_error=M.delete_automation_items(env,overlaps)
+      assert(deleted,delete_error)
+    end
+    old_count=R.CountAutomationItems(env)
     -- A negative pool ID asks REAPER to allocate a fresh, independent source
     -- and collect the underlying points in the range. Replace those collected
     -- points, never an existing pooled item or any other item's source.
@@ -419,7 +507,7 @@ function M.apply(ctx,points)
   if undo_open then local good,e=pcall(R.Undo_EndBlock2,proj,success and 'Randomize: Create automation item' or 'Randomize: Generation failed',-1);if not good then cleanup[#cleanup+1]=tostring(e) end end
   local arranged,e=pcall(R.UpdateArrange);if not arranged then cleanup[#cleanup+1]=tostring(e) end
   if not success then return nil,(rollback and 'Generation failed; original envelope restored.\n' or 'Generation failed. Use REAPER Undo to restore.\n')..tostring(err) end
-  return #writes,#cleanup>0 and ('Created automation item; REAPER reported a cleanup error: '..table.concat(cleanup,'; ')) or nil,item
+  return #writes,#cleanup>0 and ('Created automation item; REAPER reported a cleanup error: '..table.concat(cleanup,'; ')) or nil,item,#overlaps
 end
 
 if _G.DREAMSCAPE_NO_UI then return M end
@@ -454,6 +542,7 @@ local ctx,points,problem,cachekey,status
 local dirty=true;local lastpoll=0;local laststate=-1;local lastenv;local lastproj
 local down,click,released=false,false,false
 local armed,drag,editor,input_error
+local press,wheel_acc,wheel_key=nil,0,nil
 local blocked_gesture=false
 local scale,tip=1,''
 local function color(c) G.set(table.unpack(palette[c] or c)) end
@@ -522,7 +611,9 @@ local function handle_input(char)
       blocked_gesture=true;armed=nil
     end
     if target and not blocked_gesture then
-      if not editor or editor.key~=target.key then start_edit(target)
+      if not editor or editor.key~=target.key then
+        -- Decide on release: no movement opens the text editor, a drag changes the value.
+        press={field=target,y=G.mouse_y,base=cfg[target.key],moved=false,fine=(G.mouse_cap&4)~=0}
       else
         local offset=math.max(0,G.mouse_x/scale-target.x-8)
         local start=editor.view_start or 0;local pos=start
@@ -557,6 +648,42 @@ local function handle_input(char)
   end
   return true
 end
+local function field_gestures()
+  local fine=(G.mouse_cap&4)~=0
+  if press then
+    if down then
+      local key=press.field.key
+      if fine~=press.fine then press.base=cfg[key];press.y=G.mouse_y;press.fine=fine end
+      local dy=(press.y-G.mouse_y)/scale
+      if not press.moved and math.abs(dy)>=3 then press.moved=true;press.y=G.mouse_y;dy=0;drag='field' end
+      if press.moved then
+        local v=M.drag_value(cfg,key,press.base,dy*(fine and M.FINE or 1))
+        if v and v~=cfg[key] then cfg[key]=v;changed() end
+      end
+    else
+      if not press.moved then start_edit(press.field) end
+      press=nil
+    end
+  end
+  local wheel=G.mouse_wheel or 0
+  if wheel~=0 then
+    G.mouse_wheel=0
+    if press or down then return end
+    for _,f in ipairs(fields_for()) do
+      if not f.disabled and inside(f.x,f.y,f.w,f.h) and not (editor and editor.key==f.key) then
+        if wheel_key~=f.key then wheel_key=f.key;wheel_acc=0 end
+        wheel_acc=wheel_acc+wheel
+        local notches=wheel_acc>0 and math.floor(wheel_acc/120) or -math.floor(-wheel_acc/120)
+        if notches~=0 then
+          wheel_acc=wheel_acc-notches*120
+          local v=M.wheel_value(cfg,f.key,notches,fine)
+          if v and v~=cfg[f.key] then cfg[f.key]=v;changed() end
+        end
+        break
+      end
+    end
+  end
+end
 local function number_field(f)
   local focused=editor and editor.key==f.key
   box(f.x,f.y,f.w,f.h,focused and (input_error and 'warn' or 'accent') or 'edge')
@@ -582,7 +709,10 @@ local function number_field(f)
     local offset=field_text_width(s:sub(start+1,editor.cursor))
     box(f.x+8+offset,f.y+6,1,f.h-12,'accent')
   end
-  if inside(f.x,f.y,f.w,f.h) and not f.disabled then tip='Type a value here. Enter: apply  /  Esc: cancel  /  Tab: next field.' end
+  if inside(f.x,f.y,f.w,f.h) and not f.disabled then
+    tip=focused and 'Enter: apply  /  Esc: cancel  /  Tab: next field.'
+      or 'Drag up/down or scroll to change (hold Cmd/Ctrl for fine). Click to type.'
+  end
 end
 local function slider(key,x,y,w)
   local max=key=='jitter' and 90 or 100
@@ -642,14 +772,15 @@ end
 local function generate()
   dirty=true;refresh()
   if not ctx or not points then status=problem or 'Select a target envelope.';return end
-  local n,err=M.apply(ctx,points)
+  local n,err,_,replaced=M.apply(ctx,points)
   if not n then input_error=err;return end
   history_serial=history_serial%1000000000000+1
   local name=(ctx.trackname or ''):gsub('[%c]',' ')
   if name=='' then name='Unnamed track' end
   M.history_push(history,cfg,history_serial,os.time(),name)
   save_history();newseed();changed();refresh()
-  status=err or 'Created automation item. Edit Amplitude / Start offset in its properties. Undo to regenerate here.'
+  status=err or ((replaced or 0)>0 and ('Replaced '..replaced..' automation item'..(replaced>1 and 's' or '')..'. Undo restores the previous item.')
+    or 'Created automation item. Edit Amplitude / Start offset in its properties.')
 end
 local function history_panel()
   box(540,20,1,553,'edge')
@@ -694,7 +825,8 @@ local function frame()
   if not down and drag then drag=nil;save() end
   scale=math.max(0.5,math.min(G.w/W,G.h/H))
   if not handle_input(char) then return end
-  tip='Click a value to edit. Enter: apply  /  Esc: cancel.'
+  field_gestures()
+  tip='Click a value to type, or drag / scroll it. Cmd/Ctrl: fine.'
   if dirty or R.time_precise()-lastpoll>0.25 then refresh();lastpoll=R.time_precise() end
   box(0,0,G.w/scale,G.h/scale,'bg')
   text(20,20,'Randomize','text',25);text(460,28,'v'..M.VERSION,'muted',11)
@@ -707,7 +839,8 @@ local function frame()
   if button(20,251,246,34,'New pattern',false,'Prepare a different preview without writing automation.') then newseed();changed() end
   local playing=ctx and R.GetPlayStateEx(ctx.proj)~=0
   local blocked=ctx and ctx.blocker
-  if button(278,251,246,34,'Generate automation item',true,playing and 'Stop playback/recording before generating.' or blocked or 'Create one independent automation item from the preview.',not points or playing or blocked) then generate() end
+  local replace=ctx and ctx.replace
+  if button(278,251,246,34,'Generate automation item',true,playing and 'Stop playback/recording before generating.' or blocked or replace or 'Create one independent automation item from the preview.',not points or playing or blocked) then generate() end
   for i,s in ipairs({'Step + hold','Linear + hold','Smooth + hold'}) do
     if button(20+(i-1)*172,295,160,32,s,cfg.shape==i,'Choose how each random destination is reached.') then cfg.shape=i;changed() end
   end
@@ -738,7 +871,7 @@ local function frame()
   text(174,550,'Max','text',13);text(282,550,'%','muted',13)
   text(370,550,'Seed','muted',13)
   for _,field in ipairs(fields_for()) do number_field(field) end
-  wrapped(20,588,input_error or problem or status or blocked or 'Generate creates one looped automation item in the selected range.',504,(input_error or problem or (blocked and not status)) and 'warn' or 'muted',11)
+  wrapped(20,588,input_error or problem or status or blocked or replace or 'Generate creates one looped automation item in the selected range.',504,(input_error or problem or (not status and (blocked or replace))) and 'warn' or 'muted',11)
   history_panel()
   text(20,619,fit(tip,700,10),'muted',10)
   G.a=1;G.mode=0;G.blit(1,1,0,0,0,128,128,346*scale,635*scale,48*scale,48*scale)

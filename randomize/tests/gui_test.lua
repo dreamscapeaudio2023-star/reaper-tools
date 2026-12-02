@@ -17,7 +17,7 @@ local queue,labels={},{}
 local logo_pixels,logo_blits=0,0
 local generate_color
 local closed=false
-gfx={w=740,h=700,mouse_x=0,mouse_y=0,mouse_cap=0,dest=-1,mode=0}
+gfx={w=740,h=700,mouse_x=0,mouse_y=0,mouse_cap=0,mouse_wheel=0,dest=-1,mode=0}
 gfx.init=function(title,w,h)assert(title=='Randomize' and w==740 and h==700)end
 gfx.quit=function()closed=true end;gfx.update=function()end
 gfx.getchar=function()return table.remove(queue,1) or 0 end
@@ -110,12 +110,12 @@ local original_points=generated_points;generated_points={}
 local before=writes
 click(570,97);assert(writes==before,'Recall must only load a preview')
 for key,value in pairs(first.cfg)do assert(tonumber(saved[key])==value)end
-click(300,265);assert(writes==before,'Existing item overlap must disable Generate')
-RANDOMIZE_MOCK_UNDO();NEXT_FRAME()
-click(300,265)
+click(300,265);assert(writes>before,'Generate must replace the existing item in the range')
+assert(#RANDOMIZE_MOCK_ITEMS()==1 and RANDOMIZE_MOCK_ITEMS()[1].name=='Randomize')
 assert(#original_points==#generated_points)
 for i,p in ipairs(original_points)do local q=generated_points[i];assert(p.t==q.t and p.v==q.v and p.shape==q.shape)end
 assert(saved.history_2=='')
+RANDOMIZE_MOCK_UNDO();NEXT_FRAME()
 
 local old_history,old_seed=saved.history_1,saved.seed
 local playstate=reaper.GetPlayStateEx
@@ -149,6 +149,23 @@ assert(saved.history_1==persisted and writes==before and logo_pixels==32768)
 gfx.w=592;gfx.h=560;NEXT_FRAME()
 click(400*0.8,376*0.8);input(40*0.8,419*0.8,'100000');assert(saved.ms=='100000')
 gfx.w=740;gfx.h=700;NEXT_FRAME();input(40,419,'500')
+-- Drag (up = more), fine drag with Cmd/Ctrl, mouse wheel, and click-without-move still types.
+local function drag(x,y,dy,cap)
+  gfx.mouse_x=x;gfx.mouse_y=y;gfx.mouse_cap=1|(cap or 0);NEXT_FRAME()
+  gfx.mouse_y=y-4;NEXT_FRAME()          -- passes the 3 px threshold, value unchanged
+  gfx.mouse_y=y-4-dy;NEXT_FRAME()
+  gfx.mouse_cap=0;NEXT_FRAME();NEXT_FRAME()
+end
+assert(saved.ms=='500')
+drag(60,425,20);assert(saved.ms=='610','Dragging up must raise the value')
+drag(60,425,20,4);assert(saved.ms=='622','Cmd/Ctrl drag must be ten times finer')
+drag(60,425,-20);assert(saved.ms=='510')
+keys(string.byte('9'));assert(saved.ms=='510','A drag must not open the text editor')
+gfx.mouse_x=60;gfx.mouse_y=556;gfx.mouse_wheel=120;NEXT_FRAME();assert(saved.low=='25')
+gfx.mouse_wheel=-120;gfx.mouse_cap=4;NEXT_FRAME();assert(saved.low=='24')
+gfx.mouse_wheel=40;gfx.mouse_cap=0;NEXT_FRAME();gfx.mouse_wheel=40;NEXT_FRAME();assert(saved.low=='24')
+gfx.mouse_wheel=40;NEXT_FRAME();assert(saved.low=='29','Small trackpad steps must accumulate')
+input(40,419,'800');assert(saved.ms=='800','A click without movement still edits the text')
 reaper.InsertEnvelopePointEx=insert
-gfx.mouse_x=0;gfx.mouse_y=0;NEXT_FRAME()
-print('PASS GUI compact layout, embedded logo, inline edit/commit/cancel/tab/validation, track-name history, replay, persistence, auto-next and button states')
+gfx.mouse_x=0;gfx.mouse_y=0;gfx.mouse_wheel=0;NEXT_FRAME()
+print('PASS GUI compact layout, embedded logo, inline edit/commit/cancel/tab/validation, drag/fine drag/wheel, item replacement, track-name history, replay, persistence, auto-next and button states')
