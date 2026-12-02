@@ -1,6 +1,6 @@
 # SPAT tools
 
-Dreamscape · Version 1.0.0
+Dreamscape · Version 1.1.0
 
 ReaVolution(REAPER)에서 SPAT Revolution Send 플러그인(FLUX) 작업을 줄이는 도구입니다. 설치는 [상위 README](../README.md)의 설치 스크립트로 합니다.
 
@@ -21,7 +21,7 @@ Name이나 색을 넣지 못한 트랙이 있으면 마지막에 오류 창으�
 
 ## Spat Lanes — Dreamscape_Spat automation lanes
 
-Send 플러그인 파라미터의 Automation 레인을 여러 트랙에 한 번에 표시하는 창입니다. 일반 창으로 쓰거나 Dock에 붙일 수 있습니다.
+Send 플러그인 파라미터의 Automation 레인을 여러 트랙에 한 번에 표시하는 창입니다. 일반 창으로 쓰거나 Dock에 붙일 수 있습니다. 창 오른쪽 아래의 작은 **Dock** 버튼은 마지막으로 붙였던 도커로 다시 붙입니다. 처음 붙일 때는 화면 오른쪽에 붙은 도커를 찾아서 씁니다.
 
 1. 트랙을 선택합니다. ToSpat 트랙과 원본 트랙 모두 됩니다.
 2. 파라미터를 클릭해 체크합니다. 창에 글자를 입력하면 목록이 걸러지고, Esc를 누르면 필터가 지워집니다.
@@ -29,6 +29,9 @@ Send 플러그인 파라미터의 Automation 레인을 여러 트랙에 한 번�
    - **Show**: 체크한 레인을 만들고 표시합니다. Enter 키로도 실행됩니다.
    - **Hide**: 체크한 레인을 숨깁니다. 오토메이션 데이터는 그대로 남습니다.
    - **Show only**: 체크한 레인만 표시하고 나머지는 숨깁니다.
+4. 체크 정리 버튼
+   - **Tick all**: 지금 보이는 항목을 모두 체크합니다. 필터가 있으면 이름이 **Tick shown**으로 바뀌고, 걸러진 항목만 체크합니다.
+   - **Untick all**: 필터와 관계없이 모든 파라미터의 체크를 해제합니다.
 
 체크한 항목, 창 크기, Dock 상태는 다음 실행 때도 유지됩니다.
 

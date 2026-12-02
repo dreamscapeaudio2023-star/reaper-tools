@@ -4,8 +4,9 @@
 --              on every selected track in one go.
 --              Selected tracks can be the "... trN ToSpat" tracks, or the source tracks
 --              (their Spat Send destination tracks are used automatically).
---              Window can be floating or docked (Dock button).
---v1.0.0 (Dreamscape)
+--              Window can be floating or docked (small Dock button, bottom right; it re-docks
+--              where the window was docked last).
+--v1.1.0 (Dreamscape) : Untick all clears every parameter, Reload removed, Dock button moved, dock position remembered
 
 local SECTION = 'Dreamscape_SpatLanes'
 local TITLE   = 'Spat Send Lanes'
@@ -22,6 +23,7 @@ local lastCheck = 0
 local mouseDown = false
 local clicked   = false
 local scale     = 1
+local lastDock  = 1
 
 ---------------------------------------------------------------------------
 -- persistence
@@ -262,19 +264,13 @@ local function loop()
   y = y + rowH + gap
 
   local items = visibleItems()
-  local bw2 = math.floor((W - pad * 2 - gap * 3) / 4)
-  if button('Tick all', pad, y, bw2, rowH) then
+  local bw2 = math.floor((W - pad * 2 - gap) / 2)
+  -- Tick all = the rows the filter shows; Untick all = every parameter, filtered or not.
+  if button(filter == '' and 'Tick all' or 'Tick shown', pad, y, bw2, rowH) then
     for _, n in ipairs(items) do checked[n] = true end; saveChecked()
   end
-  if button('Untick', pad + (bw2 + gap), y, bw2, rowH) then
-    for _, n in ipairs(items) do checked[n] = nil end; saveChecked()
-  end
-  if button('Reload', pad + (bw2 + gap) * 2, y, bw2, rowH) then
-    nTargets = refreshSource(true); setStatus(#params .. ' parameters loaded')
-  end
-  local docked = (gfx.dock(-1) & 1) == 1
-  if button(docked and 'Undock' or 'Dock', pad + (bw2 + gap) * 3, y, bw2, rowH) then
-    gfx.dock(docked and 0 or 1)
+  if button('Untick all', pad + bw2 + gap, y, bw2, rowH) then
+    checked = {}; saveChecked(); setStatus('All parameters unticked')
   end
   y = y + rowH + gap * 2
 
@@ -320,7 +316,19 @@ local function loop()
     col(70, 70, 76); gfx.rect(W - pad - S(4), barY, S(4), barH, 1)
   end
 
-  -- status line
+  -- status line + small Dock button (bottom right)
+  local dockState = gfx.dock(-1)
+  local docked = (dockState & 1) == 1
+  if docked then lastDock = dockState end
+  local dw = S(64)
+  if button(docked and 'Undock' or 'Dock', W - pad - dw, gfx.h - rowH - S(4), dw, rowH - S(2)) then
+    if docked then
+      reaper.SetExtState(SECTION, 'last_dock', tostring(dockState), true)
+      gfx.dock(0)
+    else
+      gfx.dock(lastDock)
+    end
+  end
   if status ~= '' and now - statusT < 4 then
     col(120, 200, 140); text(status, pad, gfx.h - rowH)
   else
@@ -335,15 +343,36 @@ end
 local _, _, sec, cmd = reaper.get_action_context()
 
 local function onExit()
-  reaper.SetExtState(SECTION, 'dock', tostring(gfx.dock(-1)), true)
-  reaper.SetExtState(SECTION, 'w', tostring(gfx.w / scale), true)
-  reaper.SetExtState(SECTION, 'h', tostring(gfx.h / scale), true)
+  local d = gfx.dock(-1)
+  reaper.SetExtState(SECTION, 'dock', tostring(d), true)
+  if (d & 1) == 1 then
+    reaper.SetExtState(SECTION, 'last_dock', tostring(d), true)
+  else
+    reaper.SetExtState(SECTION, 'w', tostring(gfx.w / scale), true)
+    reaper.SetExtState(SECTION, 'h', tostring(gfx.h / scale), true)
+  end
   reaper.SetToggleCommandState(sec, cmd, 0); reaper.RefreshToolbar2(sec, cmd)
   gfx.quit()
 end
 
+-- Docker for the Dock button: the last docker this window was docked in;
+-- first time, a docker attached on the right side of the main window if reaper.ini has one.
+local function defaultDock()
+  local f = reaper.get_ini_file and io.open(reaper.get_ini_file(), 'r')
+  if f then
+    for line in f:lines() do
+      local n, mode = line:match('^dockermode(%d+)=(%d+)')
+      if n and tonumber(mode) == 3 then f:close(); return 1 | (tonumber(n) << 8) end
+    end
+    f:close()
+  end
+  return 1
+end
+
 loadState()
 local dock = tonumber(reaper.GetExtState(SECTION, 'dock')) or 0
+lastDock = tonumber(reaper.GetExtState(SECTION, 'last_dock'))
+  or ((dock & 1) == 1 and dock) or defaultDock()
 local w = tonumber(reaper.GetExtState(SECTION, 'w')) or 340
 local h = tonumber(reaper.GetExtState(SECTION, 'h')) or 560
 gfx.ext_retina = 1

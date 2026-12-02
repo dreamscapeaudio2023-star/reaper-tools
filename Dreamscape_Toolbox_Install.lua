@@ -1,8 +1,8 @@
 -- @description Dreamscape REAPER Toolbox - installer
--- @version 1.0.0
+-- @version 1.1.0
 -- @author Dreamscape
--- Run once from REAPER (Actions > Load ReaScript). Installs the toolbox scripts, registers the actions,
--- patches the ReaVolution routing script and adds toolbar buttons.
+-- Run once from REAPER (Actions > Load ReaScript). Installs the toolbox scripts and toolbar icons, registers
+-- the actions, patches the ReaVolution routing script and adds toolbar buttons with icons.
 
 local PATCH = {
   { [=====[
@@ -205,16 +205,20 @@ per.PreventUIRefresh(frames)
 }
 
 local TOOLBOX   = 'Dreamscape REAPER Toolbox'
-local VERSION   = '1.0.0'
+local VERSION   = '1.1.0'
 local SEP       = package.config:sub(1, 1)
 
 -- files shipped next to this installer  ->  installed under <REAPER resource>/Scripts/Dreamscape REAPER Toolbox/
 local FILES = {
-  { src = 'randomize/Dreamscape_Randomize.lua',            toolbar = 'Randomize' },
-  { src = 'spat/Dreamscape_Spat Send overview.lua',        toolbar = 'Spat Overview' },
-  { src = 'spat/Dreamscape_Spat automation lanes.lua',     toolbar = 'Spat Lanes' },
+  { src = 'randomize/Dreamscape_Randomize.lua',        toolbar = 'Randomize',     icon = 'dreamscape_randomize.png' },
+  { src = 'spat/Dreamscape_Spat Send overview.lua',    toolbar = 'Spat Overview', icon = 'dreamscape_spat_overview.png' },
+  { src = 'spat/Dreamscape_Spat automation lanes.lua', toolbar = 'Spat Lanes',    icon = 'dreamscape_spat_lanes.png' },
   { src = 'spat/Dreamscape_Spat set Send names.lua' },
 }
+
+-- toolbar icons -> <resource>/Data/toolbar_icons (+ 150 / 200 % folders)
+local ICONS = { 'dreamscape_randomize.png', 'dreamscape_spat_overview.png',
+                'dreamscape_spat_lanes.png', 'dreamscape_spat_names.png' }
 
 local REAVOLUTION_ROUTING = 'Routing/jlp_Send Track Channels to Spat Revolution.lua'
 local REAVOLUTION_MUTE    = 'Menuing/jlp_Mute toggle.lua'
@@ -267,7 +271,7 @@ local function installScripts(pkgDir, res)
       local target = dest .. SEP .. name
       if writeFile(target, data) then
         local id = reaper.AddRemoveReaScript(true, 0, target, true)
-        ids[#ids + 1] = { id = id, label = f.toolbar, name = name }
+        ids[#ids + 1] = { id = id, label = f.toolbar, icon = f.icon, name = name }
         say(('+ %s (action %s)'):format(name, id ~= 0 and 'registered' or 'NOT registered'))
       else
         say('! Could not write ' .. target)
@@ -275,6 +279,24 @@ local function installScripts(pkgDir, res)
     end
   end
   return ids
+end
+
+---------------------------------------------------------------------------
+-- 1b. toolbar icons (also usable from REAPER's own icon picker)
+---------------------------------------------------------------------------
+local function installIcons(pkgDir, res)
+  local n = 0
+  for _, sub in ipairs({ '', '150', '200' }) do
+    local srcDir = pkgDir .. SEP .. 'icons' .. SEP .. 'toolbar_icons' .. (sub ~= '' and (SEP .. sub) or '')
+    local dstDir = res .. SEP .. 'Data' .. SEP .. 'toolbar_icons' .. (sub ~= '' and (SEP .. sub) or '')
+    reaper.RecursiveCreateDirectory(dstDir, 0)
+    for _, name in ipairs(ICONS) do
+      local data = readFile(srcDir .. SEP .. name)
+      if data and writeFile(dstDir .. SEP .. name, data) then n = n + 1 end
+    end
+  end
+  if n == #ICONS * 3 then say('+ ' .. #ICONS .. ' toolbar icons installed (Data/toolbar_icons)')
+  else say(('! Only %d of %d icon files installed'):format(n, #ICONS * 3)) end
 end
 
 ---------------------------------------------------------------------------
@@ -388,29 +410,39 @@ local function addToolbarButtons(res, ids)
     say('- Customised toolbar not found: add the buttons by hand (right-click toolbar > Customize)')
     return false
   end
-  local maxIdx, have = -1, {}
+  local maxIdx, have, hasIcon = -1, {}, {}
   for _, l in ipairs(tb.lines) do
     local n, cmd = l:match('^item_(%d+)=(%S+)')
-    if n then maxIdx = math.max(maxIdx, tonumber(n)); have[cmd] = true end
+    if n then maxIdx = math.max(maxIdx, tonumber(n)); have[cmd] = tonumber(n) end
+    local i = l:match('^icon_(%d+)=')
+    if i then hasIcon[tonumber(i)] = true end
   end
   local insertAt = #tb.lines
   while insertAt > 0 and tb.lines[insertAt] == '' do insertAt = insertAt - 1 end
-  local added = 0
+  local added, iconed = 0, 0
   for _, t in ipairs(ids) do
     if t.label and t.id ~= 0 then
       local cmd = cmdString(t.id)
-      if not have[cmd] then
-        maxIdx = maxIdx + 1
+      local idx = have[cmd]
+      if not idx then
+        maxIdx = maxIdx + 1; idx = maxIdx
         insertAt = insertAt + 1
-        table.insert(tb.lines, insertAt, ('item_%d=%s %s'):format(maxIdx, cmd, t.label))
+        table.insert(tb.lines, insertAt, ('item_%d=%s %s'):format(idx, cmd, t.label))
         added = added + 1
+      end
+      -- give our buttons their icon; an icon the user picked is never replaced
+      if t.icon and not hasIcon[idx] then
+        insertAt = insertAt + 1
+        table.insert(tb.lines, insertAt, ('icon_%d=%s'):format(idx, t.icon))
+        hasIcon[idx] = true
+        iconed = iconed + 1
       end
     end
   end
-  if added == 0 then say('= Toolbar "' .. tb.name .. '" already has the buttons'); return false end
+  if added == 0 and iconed == 0 then say('= Toolbar "' .. tb.name .. '" already has the buttons and icons'); return false end
   if not exists(iniPath .. '.dreamscape-backup') then writeFile(iniPath .. '.dreamscape-backup', text) end
   if writeFile(iniPath, iniText(order)) then
-    say(('+ %d button(s) added to toolbar "%s"'):format(added, tb.name))
+    say(('+ Toolbar "%s": %d button(s) added, %d icon(s) set'):format(tb.name, added, iconed))
     return true
   end
   say('! Could not write reaper-menu.ini (permissions?)')
@@ -433,11 +465,13 @@ local function main()
     '1. install Randomize and the SPAT tools in Scripts/' .. TOOLBOX .. '\n' ..
     '2. patch the ReaVolution "Route selected tracks to Spat Revolution" script\n' ..
     '    (Send Name + colour; original kept as .bak)\n' ..
-    '3. add Randomize / Spat Overview / Spat Lanes buttons next to the ReaVolution M / S toolbar buttons\n\n' ..
+    '3. install the Dreamscape toolbar icons and add Randomize / Spat Overview / Spat Lanes\n' ..
+    '    buttons (with icons) next to the ReaVolution M / S toolbar buttons\n\n' ..
     'Close the Randomize / Spat windows if they are open. Continue?', TOOLBOX, 1)
   if ok ~= 1 then return end
 
   local ids = installScripts(pkgDir, res)
+  installIcons(pkgDir, res)
   patchReaVolution()
   local tbChanged = addToolbarButtons(res, ids)
   reaper.SetExtState('Dreamscape Toolbox', 'version', VERSION, true)
